@@ -28,7 +28,7 @@ Tine / Logseq 的 `((uuid))` 只是块 ID，本身不含任何语义。直接读
 
 1. 读到 `((uuid))` 或 `{{embed ((uuid))}}`，**必须先用 `blockRef` 展开**。不要猜，不要跳过，不要仅凭上下文脑补。
 2. **读长笔记前先看目录**：`blockFind --outline --file "pages/X.md"`，拿到每节的行范围与引用数，再用 `blockRef --file X --start N --end M` 精读那一节。
-3. 想扫「这篇引用了些什么、各自多大」，用 `blockNote --summary`。它不做展开，永远不会被截断。
+3. 想扫「这篇引用了些什么、各自多大」，用 `blockNote --summary`。它不做展开，体积通常远低于输出上限。
 4. 只有**确实需要全貌**（通读、校对、做整体摘要）时，才用 `blockNote`（完整展开）。
 5. 想知道某条结论被谁引用，**用 `blockBacklinks`**。
 6. 工具说「不存在」时，**如实告诉用户该引用无法解析**，不要编造内容。
@@ -57,10 +57,17 @@ Tine / Logseq 的 `((uuid))` 只是块 ID，本身不含任何语义。直接读
 | **引用规模摘要** | `bri blockNote "pages/X.md" --summary` |
 | 查反向链接 | `bri blockBacklinks <uuid>` |
 | 搜块 | `bri blockFind --query X [--limit N]` |
-| **笔记目录** | `bri blockFind --file "pages/X.md" --outline [--level 3]` |
+| **笔记目录** | `bri blockFind --file "pages/X.md" --outline [--outline-depth 3]` |
 | 列标题清单 | `bri blockFind --file P --headings --level 2` |
 | 校验引用 | `bri blockCheck <文件>` |
 | 生成新 ID | `bri blockNewId [--count 3]` |
+
+> **`--outline-depth` 与 `--level` 语义相反，不要混用**：
+> - `--level N`（配 `--headings`）= **只要**第 N 级（精确匹配）
+> - `--outline-depth N`（配 `--outline`）= **列到**第 N 级（上限匹配）
+>
+> 例：笔记里有 `#`/`##`/`###`，`--level 2` 只返回 `##`，而 `--outline-depth 2` 返回 `#` 和 `##`。
+> 看目录用 `--outline-depth`，找 UUID 用 `--level`。
 
 文件参数可以写 `傲娇.md`、`pages/傲娇.md` 或绝对路径，程序都能解析。
 
@@ -121,7 +128,8 @@ pages/傲娇.md：78 条，2660 行，共 34 处块引用。
 - **行号是 1-based**，直接照抄目录里的数字，不要自己减 1。
 - **父章节的引用数包含子章节**（上例「71 举例」的 26 处含 71.1~71.11）。
 - 没有标题的笔记会自动退化为「块首行清单」，同样带行范围与引用数。
-- **标题超过 40 个时会自动只列一二级**，并提示「只列到二级」。要看更深的层级加 `--level 3`（或 4）；注意 `--level N` 的含义是「列到第 N 级」，不是「只看第 N 级」。
+- **标题超过 40 个时会自动只列前几级**，并提示「只列到前几级」。要看更深的层级加 `--outline-depth 3`（或 4）。
+  注意 `--outline-depth N` 的含义是「列到第 N 级」，不是「只看第 N 级」。
 - 本库实测：目录中位数 **186 字符**，平均 **349 字符**，最大一篇 4383 字符。
 
 ### 第二步：精读那一节
@@ -161,7 +169,7 @@ bri blockNote "pages/傲娇.md" --root <root> --max 30000
 bri blockNote "pages/傲娇.md" --summary --root <root>
 ```
 
-每处引用只给一行「行号 + UUID + 目标首行 + 子块数 + 字符数」，不做展开，所以**永远不会被截断**：
+每处引用只给一行「行号 + UUID + 目标首行 + 子块数 + 字符数」，不做展开，**通常远低于输出上限**（约 100 字符/处）。若某篇引用多到触顶，结果会明确说明只显示了前多少条：
 
 ```
 # pages/傲娇.md

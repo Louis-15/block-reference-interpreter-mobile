@@ -7,69 +7,54 @@
 
 ---
 
-## 零、先读这一节：当前的「双源」问题
+## 零、先读这一节：源码与产物的关系
 
-**`scripts/bri.js` 是手改过的打包产物，无法从 `bri-src` 重建。**
+**`scripts/bri.js` 可以从 `bri-src/` 重新构建，构建结果可复现。**
 
-| 事实 | 证据 |
+| 事实 | 数值 |
 |---|---|
-| `bri-src` 是 **0.5.3** 基线，没有 `lineSlice.ts` / `noteOutline.ts` / `graphFiles.ts` / `pendingChanges.ts` | `ls bri-src/src/core/` |
-| 用 `bri-src` 重建的产物是 **2500 行 / 77822 字节**，md5 `e293b473f64f899f9499cdaf4f76aaca` | 与 `.verysync/Archive/` 里的原版逐字节一致 |
-| 当前部署的 `bri.js` 是 **2918 行 / 95228 字节** | 多出的 418 行就是三个新功能 |
+| `bri-src` 基线 | **0.5.7**（`package.json` 可查） |
+| 构建命令 | `esbuild cli.ts --bundle --outfile=bri.js --format=cjs --platform=node --target=node18 --external:vscode` |
+| 产物 | **3034 行 / 99326 字节**，md5 `0c4d3e669aa3c9b53cf522a01c7b3629` |
+| 可复现性 | 连续构建三次，md5 完全一致 |
 
-**含义**：谁要是「从源码重新构建一次」，三个新功能会静默消失，而且构建成功、测试全绿、不报任何错。
+**0.5.7 同步时做的事**（2026-12-08）：
 
-两条出路，必须选一条并写进提交说明：
+1. 把 `bri-src` 整体换成 0.5.7 源码，保留本地私有的 `cli.ts` / `index-store.ts`（上游没有这两个文件）
+2. 删掉手写的 `noteOutline` / `lineSlice`，直接用 0.5.7 的 `src/core/` 版本
+3. 把三个 CLI 分支回写进 `cli.ts`（按行读、summary、outline），并按 0.5.7 的语义修正
+4. 构建、验收、部署
 
-- **A（推荐，未做）** 把 `bri-src` 升到最新基线，再把手改内容回写成 TS。
-  前提：先确认 [0.5.6-缺陷核查报告](../../0.5.6-缺陷核查报告.md) 里的问题一在插件端是否复现——
-  如果复现，回写时要一并修掉，别把 bug 抄进源码。
-- **B（现状）** 承认 `bri.js` 是「手改的产物」，以后只在 `bri.js` 上改，不再从 `bri-src` 构建。
-  `bri-src` 降级为「查上游原始实现」的参考副本。
+**从此改代码的流程**：
 
-选 B 的话，`bri-src` 目录要么删掉，要么改名成 `_reference/`，避免下次有人误用。
-
-### 0.1 当前状态：等 0.5.7
-
-用户正在电脑上修缺陷报告里的问题，修完会发 **0.5.7**。拿到 0.5.7 之后才做出路 A，
-**不要提前动手**。届时的操作顺序：
-
-1. **先核对 0.5.7 修了哪些**：逐条对照缺陷报告的 7 条，确认哪些已修、哪些没修、
-   修法是否与报告建议一致。**没修的要在这里补，不要以为上游都修了。**
-2. **把 `bri-src` 整个换成 0.5.7 的源码**（含 `cli.ts` / `index-store.ts` 这两个本地私有文件，
-   它们不在上游，要从旧 `bri-src` 保留）。
-3. **把 `bri.js` 里手改的部分回写成 TS**。回写清单见下方 0.2。
-4. **重新构建并逐字节对比**：`esbuild cli.ts --bundle --outfile=x.js --format=cjs
-   --platform=node --target=node18 --external:vscode`，产物的功能行为必须与现在的 `bri.js` 一致
-   （不必逐字节相同，但要跑通第九节验收清单且结果相同）。
-5. 更新本文件第零节——把「双源」改成「单源」，删掉 A/B 两条出路。
-
-### 0.2 回写清单（手改的 418 行都在这里）
-
-`bri.js` 相对 0.5.3 产物多出的东西，回写成 TS 时逐项核对：
-
-| 手改内容 | 在 `bri.js` 的位置 | 回写去处 |
-|---|---|---|
-| `computeSectionRanges` / `countReferencesInRange` / `buildNoteOutline` / `outlineWasCollapsed` / `renderOutline` | `// src/core/noteOutline.ts` 段 | 0.5.7 若已有同名文件，**优先用上游版本**，只补差异 |
-| `alignToBlocks` / `sliceLines` | `// src/core/lineSlice.ts` 段 | 同上 |
-| `blockRef` 的按行分支 | `case "blockRef"` 开头 | `cli.ts`（本地私有，每次都要自己写） |
-| `blockNote` 的 summary 分支 | `case "blockNote"` 的 `loadPartial` 之后 | `cli.ts` |
-| `blockFind` 的 outline 分支 | `case "blockFind"` 的 `fileOpt` 之后 | `cli.ts` |
-| `printHelp()` 的三行新增 | 文件末尾附近 | `cli.ts` |
-| `blockRef` 的错误提示改进 | `case "blockRef"` 的 UUID 校验处 | `cli.ts` |
-
-**回写时最容易踩的两件事：**
-
-- **变量重命名要还原**：打包产物里 `path` 变成 `path3`、`fs` 变成 `fs2`、`index` 变成 `index2`
-  （因为同名变量在不同模块重复出现）。回写 TS 时用原名。
-  实测 `bri.js` 里有 `path3` × 35、`path2` × 11、`index2` × 7、`fs2` × 7。
-- **缩进从 2 空格改成 Tab**：`bri.js` 是 2 空格，`src/**/*.ts` 是 Tab（见第二节）。
-
-**按行读的行号换算**（第八节第一条）如果 0.5.7 没修，回写时必须保留手机版的修法：
-
-```ts
-const lineRefs = slice.references.map((hit) => ({ ...hit, line: hit.line - slice.startLine }));
+```bash
+# 1. 改 TS 源码（src/core/*.ts 或 cli.ts）
+# 2. 构建
+cd /workspace/bri-src && esbuild cli.ts --bundle --outfile=/tmp/bri.js \
+  --format=cjs --platform=node --target=node18 --external:vscode
+# 3. 跑第九节验收清单
+# 4. 部署到两处（第十节）
 ```
+
+**不要再手改 `bri.js`**——改了下次构建就丢。所有改动必须落在 `bri-src/` 里。
+
+### 0.1 上游没有 CLI 层
+
+`cli.ts` 与 `index-store.ts` 是本地私有文件，上游仓库没有（`curl api.github.com/.../contents?ref=v0.5.7` 可验证）。
+上游只有 VS Code 插件入口 `src/extension.ts`。
+
+**含义**：每次上游升级，`src/core/` 的逻辑可以直接替换，但 **CLI 的接线（三个分支、`printHelp`、`--ttl` 单位）必须自己维护**。
+升级时按这个顺序：换 `src/core/` → 看 `cli.ts` 的 import 有没有失效 → 重新构建 → 验收。
+
+### 0.2 0.5.7 相对 0.5.6 的语义变化（改 CLI 时必须知道）
+
+| 变化 | 影响 |
+|---|---|
+| `sliceLines` 返回 `references`（**切片相对坐标**）+ `absoluteReferences`（绝对坐标） | CLI 里**不要**再做 `hit.line - slice.startLine`，会减两次。展示行号用 `absoluteReferences` |
+| `outline` 的层级参数改名 `outlineDepth` | CLI 用 `--outline-depth`，与 `--headings` 的 `--level` 分开。两者语义相反（见第八节） |
+| `noteOutline` 兜底改为 `endLine < block.endLine` | 章节范围不再短于子树 |
+| `buildNoteOutline` 折叠后为空会回落最浅层 | 全 `###` 的笔记不再返回空目录 |
+| summary 文案改为「通常远低于上限」+ 截断时明说 | CLI 的 summary 分支也加了 20600 字符上限与提示 |
 
 ---
 
@@ -77,24 +62,22 @@ const lineRefs = slice.references.map((hit) => ({ ...hit, line: hit.line - slice
 
 ```
 上游 GitHub (Louis-15/block-reference-interpreter)
-   v0.5.3 源码  ──┐
-                  ├─→ bri-src/  (TS，本地加了 cli.ts + index-store.ts)
-                  │      │
-                  │      └─ esbuild ─→ 77822 字节（不含新功能）
-                  │
-                  └─ v0.5.6 源码 → 只取了 noteOutline.ts / lineSlice.ts 的逻辑
-
-手工改写 ─────────────────────────→ bri.js 95228 字节（含三个新功能，**唯一真源**）
-                                        │
-                    ┌───────────────────┴───────────────────┐
-                    ↓                                       ↓
-        /skills/block-ref/scripts/              .webnovel-theory-skills-mobile/
-        （RikkaHub 运行时，LF）                  skills/block-ref/scripts/（git 仓库，CRLF）
+   v0.5.7 源码 ──→ bri-src/  (TS 源码，本地加了 cli.ts + index-store.ts)
+                        │
+                        └─ esbuild ─→ bri.js 3034 行 / 99326 字节（**唯一真源**）
+                                          │
+                      ┌───────────────────┴───────────────────┐
+                      ↓                                       ↓
+          /skills/block-ref/scripts/              .webnovel-theory-skills-mobile/
+          （RikkaHub 运行时，LF）                  skills/block-ref/scripts/（git 仓库，CRLF）
 ```
 
-**CLI 层是本地私有，上游没有。** 0.5.6 的 GitHub 仓库里没有 `cli.ts`、也没有 `index-store.ts`
-（`curl api.github.com/.../contents?ref=v0.5.6` 可验证）。上游只有 VS Code 插件入口
-`src/extension.ts`。所以每次上游更新，**core 的逻辑可以照搬，CLI 的接线必须自己重写**。
+**单向依赖：`bri-src/` 是源，`bri.js` 是产物。** 改代码只改 `bri-src/`，构建产出 `bri.js`，
+再部署到两处。手改 `bri.js` 会在下次构建时丢失。
+
+**CLI 层是本地私有，上游没有。** 0.5.7 的 GitHub 仓库里没有 `cli.ts`、也没有 `index-store.ts`
+（`curl api.github.com/.../contents?ref=v0.5.7` 可验证）。上游只有 VS Code 插件入口
+`src/extension.ts`。所以每次上游更新，**core 的逻辑可以照搬，CLI 的接线必须自己维护**。
 
 ---
 
@@ -107,12 +90,16 @@ const lineRefs = slice.references.map((hit) => ({ ...hit, line: hit.line - slice
 
 | 文件 | 风格 |
 |---|---|
-| `bri-src/**/*.ts` | **Tab** |
-| `bri.js`（打包产物） | **2 空格** |
+| `bri-src/**/*.ts`（含 `cli.ts`） | **Tab** |
+| `bri.js`（打包产物） | **2 空格**（esbuild 输出，不要手改） |
 | `SKILL.md` / `AGENTS.md` | 无缩进要求，但表格要对齐 |
 
-**`bri.js` 内部按 `// src/core/xxx.ts` 注释分段**，共 24 段。新增代码要放在对应段的末尾，
-并保留这个注释头，否则下次对照上游源码时找不到位置。
+**改代码只改 `bri-src/`，`bri.js` 是产物。** 手改 `bri.js` 会在下次构建时被覆盖，
+且容易忘掉其中一处（两处部署 + 源码），导致「AI 看到的行为和你提交的代码不一致」。
+
+**`bri.js` 内部按 `// src/core/xxx.ts` 注释分段**，0.5.7 版共 26 段。
+这个注释头由 esbuild 从源码路径自动生成，**不需要手动维护**——但它是对照上游源码的索引，
+排查问题时可据此定位某个函数来自哪个模块。
 
 **改完必须两处同步**：`/skills/block-ref/`（运行时，AI 实际读的）和
 `.webnovel-theory-skills-mobile/skills/block-ref/`（git 仓库）。前者 LF，后者 CRLF。
@@ -143,10 +130,10 @@ const lineRefs = slice.references.map((hit) => ({ ...hit, line: hit.line - slice
 
 `apt-get install` 会因内存不足被 OOM kill（实测 signal 9）。**不要试图装工具。**
 
-**esbuild 能打包但没用**：`/usr/bin/esbuild cli.ts --bundle --outfile=... --format=cjs
---platform=node --target=node18 --external:vscode` 能成功，产物 77822 字节，
-md5 与原版一致——但因为 `bri-src` 缺新模块，**打出来的就是没有新功能的旧版**。
-只有完成「双源」问题里的出路 A 之后，这个命令才重新有意义。
+**esbuild 能打包**：`esbuild cli.ts --bundle --outfile=bri.js --format=cjs
+--platform=node --target=node18 --external:vscode`。0.5.7 同步后产物是 **3034 行 / 99326 字节**，
+md5 `0c4d3e669aa3c9b53cf522a01c7b3629`，**连续构建三次完全一致**。
+这是改代码的**唯一正确路径**（见第零节）。
 
 **HOME 是 `/root`**，索引缓存默认在 `/root/.cache/bri/index.json`（约 390 KB），可写。
 
@@ -296,28 +283,28 @@ console.log("文件数", files.length, "失败", fail);
 
 ## 八、陷阱（都踩过）
 
-**按行读时，`sliceLines` 返回的引用行号是「原文件绝对行号」，不是「切片内下标」。**
-`buildExpandedNoteWithBudget` 是按切片下标遍历的，不换算的话**一处也展不开，且不报错**。
-必须在调用前换算：
+**`sliceLines` 返回两份引用，坐标系不同，别用错。** 0.5.7 起：
 
-```js
-const lineRefs = slice.references.map((hit) => ({ ...hit, line: hit.line - slice.startLine }));
-```
+- `references` —— 行号是**切片相对坐标**（0 = `lines[0]`），喂给 `buildExpandedNoteWithBudget`；
+- `absoluteReferences` —— 行号是**原文件绝对坐标**，用于展示「在原文件第几行」。
 
-这正是 0.5.6 插件版的缺陷（见 [缺陷核查报告](../../0.5.6-缺陷核查报告.md) 第一节），
-手机版已修，但**没有回归测试**——探针法验证时务必覆盖「起始行非 0」的情形。
+`buildExpandedNoteWithBudget` 按切片下标遍历（`for lineNumber = 0 .. lines.length`），
+所以**绝不能**把 `absoluteReferences` 传进去。也**不要**再手动减 `slice.startLine`——
+0.5.7 的 core 已经减过了，再减一次会变负。这是 0.5.6 的缺陷（见
+[缺陷核查报告](../../0.5.6-缺陷核查报告.md) 第一节），0.5.7 已在 core 里修掉。
 
 **`--outline` 不要复用搜块的 `limit` 默认值。** 搜块默认 20 条，目录有 163 条时会被截断，
 目录就失去意义。目录用 `num(opts.limit) ?? 200`。
 
-**`--level` 在两种模式下语义相反**：`--headings --level 2` 是「只要 `##`」，
-`--outline --level 2` 是「列到 `##`（含 `#`）」。这不是笔误，是上游 `headingLevel`
-参数的既有歧义。改文案时要拆开写，别让 AI 以为两者等价。
+**`--outline-depth` 与 `--level` 语义相反，是两套匹配规则。**
+`--headings --level 2` 是「**只要** `##`」（精确匹配，`===`），
+`--outline --outline-depth 2` 是「**列到** `##`」（上限匹配，`<=`）。
+0.5.7 之前两者共用 `headingLevel` 一个名字，换条路径就拿到不同集合且无提示，
+上游为此专门把目录的参数改名 `outlineDepth`。CLI 用 `--outline-depth`，别退回 `--level`。
 
-**`--ttl` 的单位是错的。** help 写「秒」，实际传给 `ttlMs`（毫秒）。
-`--ttl 30` 等于 30 毫秒，几乎必然触发全库校验。这是上游 `cli.ts` 就有的 bug，
-修的话要同时改 help 文案和 `num(opts.ttl) * 1000`，并注意默认值 `DEFAULT_TTL_MS = 3e4`
-是毫秒、不要跟着乘。
+**`--ttl` 的单位已修，但别改回去。** help 写「秒」，所以解析时要 `num(opts.ttl) * 1000`
+转成毫秒再传给 `ttlMs`。0.5.7 之前漏了这一步，`--ttl 30` 等于 30 毫秒，几乎必然触发全库校验。
+注意 `DEFAULT_TTL_MS = 3e4` **本身就是毫秒**，不要跟着乘。
 
 **`blocksById` 存在，可以直接用。** `parseMarkdown` 返回的对象里有
 `blocksById: Map<uuid, number[]>`（值是该文件内的块下标数组），
@@ -362,6 +349,81 @@ $B blockNewId --root "$R" | head -1
 **「7 行 / 5 处引用」是最关键的一条**：它同时验证了行范围对齐和引用行号换算。
 如果变成「共 7 行 / 0 处引用」或「共 100+ 行」，说明对应逻辑坏了。
 
+### 9.1 0.5.7 专项验收（每次升级上游都要重跑）
+
+```bash
+# ① 起始行非 0 也要展开（0.5.6 的盲区：只有从第 0 行切才碰巧正常）
+$B blockRef --file "pages/傲娇.md" --start 2615 --end 2660 --root "$R" | head -2
+# 预期：共 46 行 / 26 处引用 / 展开 26 处
+
+# ② 越界必须报错，不能静默返回末行
+$B blockRef --file "pages/傲娇.md" --start 99999 --root "$R"
+$B blockRef --file "pages/傲娇.md" --start 99999 --end 99999 --root "$R"
+# 预期：两条都报「起始行 99999 超出该笔记（共 2660 行）」
+
+# ③ 章节范围必须覆盖子树
+$B blockFind --file "pages/信息差曝光.md" --outline --root "$R" | grep 人脉
+# 预期：36–51（0.5.6 是 36–37，会丢掉两个子节）
+
+# ④ 层级参数语义必须不同
+$B blockFind --file "pages/傲娇.md" --headings --level 2 --root "$R" | wc -l   # 20
+$B blockFind --file "pages/傲娇.md" --outline --outline-depth 2 --root "$R" | head -1  # 78 条
+# 预期：两者条数明显不同。相同说明 --outline-depth 没接上
+
+# ⑤ --ttl 单位（应命中缓存，不是重建）
+rm -f /tmp/t.json
+$B stats --root "$R" --cache /tmp/t.json | grep note     # 索引已重建
+$B stats --root "$R" --cache /tmp/t.json --ttl 30 | grep note   # 索引命中缓存
+```
+
+### 9.2 全库压力测试（探针法，100% 通过才算完成）
+
+```bash
+# 先建探针（第四节）
+node -e '
+const fs=require("fs");
+let s=fs.readFileSync("/skills/block-ref/scripts/bri.js","utf8");
+s=s.replace(/main\(\)\.catch\([\s\S]*$/,"");
+s+="\nmodule.exports={parseMarkdown,buildNoteOutline,sliceLines,buildExpandedNoteWithBudget};\n";
+fs.writeFileSync("/tmp/probe.js",s);
+'
+# 按行读展开率：必须 100%
+node -e '
+const fs=require("fs"), L=require("/tmp/probe.js");
+const R="/storage/emulated/0/扁舟听雨工作室/网文创作理论/pages";
+let withRefs=0, ok=0;
+for(const f of fs.readdirSync(R).filter(f=>f.endsWith(".md"))){
+  const p=L.parseMarkdown("pages/"+f,fs.readFileSync(R+"/"+f,"utf8"),{tabSize:4});
+  for(const e of L.buildNoteOutline(p,{limit:500})){
+    if(e.startLine===0) continue;
+    const sl=L.sliceLines(p,e.startLine,e.endLine);
+    if(sl.references.length===0) continue;
+    withRefs++;
+    if(L.buildExpandedNoteWithBudget({lines:sl.lines,references:sl.references},
+       {includeHeader:false,resolve:()=>"X"}).expandedCount>0) ok++;
+  }
+}
+console.log("含引用且起始行非 0:",withRefs,"展开成功:",ok, withRefs===ok?"✅":"❌");
+'
+# 章节范围短于子树：必须 0
+node -e '
+const fs=require("fs"), L=require("/tmp/probe.js");
+const R="/storage/emulated/0/扁舟听雨工作室/网文创作理论/pages";
+let short=0;
+for(const f of fs.readdirSync(R).filter(f=>f.endsWith(".md"))){
+  const p=L.parseMarkdown("pages/"+f,fs.readFileSync(R+"/"+f,"utf8"),{tabSize:4});
+  for(const e of L.buildNoteOutline(p,{limit:500})){
+    const b=p.blocks.find(x=>x.startLine===e.startLine);
+    if(b&&e.endLine<b.endLine) short++;
+  }
+}
+console.log("范围短于子树:",short, short===0?"✅":"❌");
+'
+```
+
+**0.5.7 同步后的实测结果**（可作为基线）：`含引用且起始行非 0: 969 / 展开成功: 969 ✅`，
+`范围短于子树: 0 ✅`。
+
 ---
 
 ## 十、发版与同步
@@ -400,22 +462,23 @@ fs.writeFileSync(p, toCRLF(fs.readFileSync(p,"utf8")));
 
 ## 十一、待办（已知未修）
 
-按优先级：
+0.5.7 同步时，缺陷报告的 6 条上游缺陷全部由上游修复（详见 [缺陷核查报告](../../0.5.6-缺陷核查报告.md)），
+CLI 侧的 `--ttl` 单位与 `--level` 语义也一并处理了。剩下这些：
 
-1. **「双源」问题**（第零节）—— 最高优先级，因为它是隐性炸弹。**等 0.5.7 到了再做，见 0.1 的操作顺序。**
-2. **目录行范围可能短于子树**：`noteOutline.ts` 的兜底是
-   `if (endLine < block.startLine) endLine = block.endLine`，应改成
-   `endLine < block.endLine`。本库 4 个条目受影响（0.03%），见缺陷报告第三节。
-   **若 0.5.7 已修，本项自动关闭；若没修，回写时补上。**
-3. **全三级标题折叠为空**：`buildNoteOutline` 在 `headings.length > 40` 且全部为 `###` 时
-   返回空数组。本库暂无实例，但代码没保证。修法见缺陷报告第四节。
-4. **`--ttl` 单位**（第八节）。
-5. **`--level` 语义歧义**（第八节）。
-6. **无回归测试**：按行读的引用换算、outline 的折叠边界，都只有手工验证。
+1. **平台特有的索引刷新缺口**（缺陷报告第 7 条，上游永远修不了）。
+   CLI 没有「文档保存」事件源，`--outline` / `--start` 分支不会主动刷新索引，
+   新建的笔记在进索引前会报「未找到文件」。
+   **建议折中**：只在 `!index.files[rel]` 时回落一次 `loadIndex(..., { fresh: true })`，
+   不要无条件刷新（每次多 250–300 ms，等于把耗时翻倍）。**当前未实现。**
+2. **无自动化测试**。手机环境没有 npm / vitest，所有验证靠第四节的探针法 + 第九节清单。
+   按行读的引用换算、outline 折叠边界这些高风险点，**只有手工验证**。
+   如果以后能在电脑上跑 vitest，优先补这两块的回归用例。
+3. **`resolveRel` 的 `endsWith` 误命中**（第八节）。传 `下院篇.md` 可能匹配到
+   `pages/3级 下院篇.md`。当前靠「传 `pages/` 开头的完整路径」规避，未改代码。
 
-修任何一条之前，先读 [0.5.6-缺陷核查报告](../../0.5.6-缺陷核查报告.md) 的对应章节，
-那里有复现步骤和修复建议。
+**升级上游时的检查项**（每次都要做）：
 
-**0.5.7 到达后，逐条核对上表 2–5 是否已被上游修复**，把结果写回本文件，
-别默认「用户说修了就等于全修了」——报告里有些条目我当时标的是「低」，
-上游可能选择不修。
+1. 换 `src/core/` 后，`cli.ts` 的 import 有没有失效（用 `esbuild` 构建一次就知道）
+2. 新版本是否改了 `sliceLines` / `buildNoteOutline` 的返回结构（影响 CLI 三个分支）
+3. 跑第九节验收清单，特别是「7 行 / 5 处引用 / 展开 5 处」
+4. 用探针法跑全库压力测试（第四节），确认 0 失败
