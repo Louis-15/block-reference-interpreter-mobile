@@ -1335,6 +1335,258 @@ function searchBlocks(index, options) {
   return candidates.slice(0, limit);
 }
 
+// src/core/noteOutline.ts
+//
+// 生成「笔记目录」：标题/首行 + 行范围 + 该节引用数。
+//
+// 为什么需要它：整篇展开平均膨胀 2.5 倍，2 万字符预算下常常只能展开
+// 不到一半的引用。目录只占几百字符，却足以让 AI 定位到该读哪一节。
+//
+// 这一层不依赖 vscode，也不依赖索引：拿到 ParsedFile 就能算。
+function computeSectionRanges(parsed) {
+  const ranges = /* @__PURE__ */ new Map();
+  const blocks = parsed.blocks;
+  const nextAtLevel = new Array(7).fill(-1);
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index];
+    if (!block) {
+      continue;
+    }
+    const title = getBlockTitle(block.ownLines[0] ?? "");
+    const level = headingLevelOf(title);
+    if (level === 0) {
+      continue;
+    }
+    let endLine = parsed.lines.length - 1;
+    for (let inner = 1; inner <= level; inner++) {
+      const boundary = nextAtLevel[inner];
+      if (boundary !== void 0 && boundary >= 0) {
+        const boundaryBlock = blocks[boundary];
+        if (boundaryBlock && boundaryBlock.startLine - 1 < endLine) {
+          endLine = boundaryBlock.startLine - 1;
+        }
+      }
+    }
+    if (endLine < block.startLine) {
+      endLine = block.endLine;
+    }
+    ranges.set(index, endLine);
+    nextAtLevel[level] = index;
+  }
+  return ranges;
+}
+function countReferencesInRange(parsed, startLine, endLine) {
+  const references = parsed.references;
+  let low = 0;
+  let high = references.length;
+  while (low < high) {
+    const mid = low + high >>> 1;
+    const hit = references[mid];
+    if (hit !== void 0 && hit.line < startLine) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  let total = 0;
+  const distinct = /* @__PURE__ */ new Set();
+  for (let index = low; index < references.length; index++) {
+    const hit = references[index];
+    if (!hit || hit.line > endLine) {
+      break;
+    }
+    total++;
+    distinct.add(hit.uuid);
+  }
+  return { total, distinct: distinct.size };
+}
+function buildNoteOutline(parsed, options = {}) {
+  const limit = Math.max(1, Math.min(options.limit ?? 200, 500));
+  const includeDescendants = options.includeDescendants ?? true;
+  const ranges = computeSectionRanges(parsed);
+  const headings = [];
+  for (let index = 0; index < parsed.blocks.length; index++) {
+    const block = parsed.blocks[index];
+    if (!block) {
+      continue;
+    }
+    const level = headingLevelOf(getBlockTitle(block.ownLines[0] ?? ""));
+    if (level > 0) {
+      headings.push({ blockIndex: index, level });
+    }
+  }
+  const entries = [];
+  const pushEntry = (blockIndex, level, kind) => {
+    const block = parsed.blocks[blockIndex];
+    if (!block) {
+      return;
+    }
+    const rawTitle = getBlockTitle(block.ownLines[0] ?? "");
+    const title = level > 0 ? stripHeadingMarks(rawTitle) : rawTitle;
+    const endLine = includeDescendants ? ranges.get(blockIndex) ?? block.endLine : block.endLine;
+    const { total, distinct } = countReferencesInRange(parsed, block.startLine, endLine);
+    entries.push({
+      level,
+      startLine: block.startLine,
+      endLine,
+      title: title.trim(),
+      referenceCount: total,
+      distinctReferenceCount: distinct,
+      childCount: block.children.length,
+      kind
+    });
+  };
+  if (headings.length === 0) {
+    if (options.fallbackToBlocks ?? true) {
+      for (let index = 0; index < parsed.blocks.length; index++) {
+        pushEntry(index, 0, "block");
+      }
+    }
+    return entries.slice(0, limit);
+  }
+  const collapseThreshold = options.collapseThreshold ?? 40;
+  const collapseLevel = options.collapseLevel ?? 2;
+  const autoCollapse = headings.length > collapseThreshold;
+  const effectiveMaxLevel = options.maxLevel ?? (autoCollapse ? collapseLevel : Number.POSITIVE_INFINITY);
+  for (const heading of headings) {
+    if (heading.level <= effectiveMaxLevel) {
+      pushEntry(heading.blockIndex, heading.level, "heading");
+    }
+  }
+  return entries.slice(0, limit);
+}
+function outlineWasCollapsed(parsed, options = {}) {
+  if (options.maxLevel !== void 0) {
+    return false;
+  }
+  const collapseThreshold = options.collapseThreshold ?? 40;
+  const collapseLevel = options.collapseLevel ?? 2;
+  let total = 0;
+  let deeperThanCollapse = 0;
+  for (const block of parsed.blocks) {
+    const level = headingLevelOf(getBlockTitle(block.ownLines[0] ?? ""));
+    if (level === 0) {
+      continue;
+    }
+    total++;
+    if (level > collapseLevel) {
+      deeperThanCollapse++;
+    }
+  }
+  return total > collapseThreshold && deeperThanCollapse > 0;
+}
+function renderOutline(entries, options = {}) {
+  const indent = options.indent ?? true;
+  const lines = [];
+  for (const entry of entries) {
+    const range = `${entry.startLine + 1}\u2013${entry.endLine + 1}`;
+    const prefix = indent && entry.level > 1 ? "  ".repeat(entry.level - 1) : "";
+    const marks = entry.level > 0 ? "#".repeat(entry.level) + " " : "";
+    let meta = "";
+    if (entry.distinctReferenceCount > 0) {
+      meta = entry.referenceCount === entry.distinctReferenceCount ? `  ${entry.referenceCount} \u5904\u5F15\u7528` : `  ${entry.referenceCount} \u5904\u5F15\u7528\uFF08${entry.distinctReferenceCount} \u4E2A\u4E0D\u540C\u5757\uFF09`;
+    }
+    lines.push(`${range.padStart(11)}  ${prefix}${marks}${entry.title}${meta}`);
+  }
+  return lines.join("\n");
+}
+
+// src/core/lineSlice.ts
+//
+// 按行范围读取笔记片段。关键是「只向上扩到起始行的所属块首行」，
+// 不能因为父块重叠就吞下它的全部子孙——真实笔记里一个章节标题块的
+// endLine 会覆盖整章，按「重叠就纳入整个 endLine」处理会让 19 行变成 333 行。
+function alignToBlocks(parsed, startLine, endLine) {
+  let alignedStart = startLine;
+  let ownerOfStart = -1;
+  for (let index = 0; index < parsed.blocks.length; index++) {
+    const block = parsed.blocks[index];
+    if (!block) {
+      continue;
+    }
+    if (startLine >= block.startLine && startLine <= block.endLine) {
+      if (ownerOfStart === -1 || block.indent >= (parsed.blocks[ownerOfStart]?.indent ?? -1)) {
+        ownerOfStart = index;
+      }
+    }
+  }
+  if (ownerOfStart >= 0) {
+    const owner = parsed.blocks[ownerOfStart];
+    if (owner && owner.startLine < alignedStart) {
+      alignedStart = owner.startLine;
+    }
+  }
+  let alignedEnd = endLine;
+  let ownerOfEnd = -1;
+  for (let index = 0; index < parsed.blocks.length; index++) {
+    const block = parsed.blocks[index];
+    if (!block) {
+      continue;
+    }
+    if (endLine >= block.startLine && endLine <= block.endLine) {
+      if (ownerOfEnd === -1 || block.indent >= (parsed.blocks[ownerOfEnd]?.indent ?? -1)) {
+        ownerOfEnd = index;
+      }
+    }
+  }
+  if (ownerOfEnd >= 0) {
+    const owner = parsed.blocks[ownerOfEnd];
+    if (owner && owner.endLine > alignedEnd) {
+      alignedEnd = owner.endLine;
+    }
+  }
+  const blockIndexes = [];
+  for (let index = 0; index < parsed.blocks.length; index++) {
+    const block = parsed.blocks[index];
+    if (!block) {
+      continue;
+    }
+    if (block.endLine < alignedStart || block.startLine > alignedEnd) {
+      continue;
+    }
+    blockIndexes.push(index);
+  }
+  return { startLine: alignedStart, endLine: alignedEnd, blockIndexes };
+}
+function sliceLines(parsed, startLine, endLine, options = {}) {
+  const total = parsed.lines.length;
+  let from = Math.max(0, Math.min(startLine, endLine));
+  let to = Math.min(total - 1, Math.max(startLine, endLine));
+  if (from > to || total === 0) {
+    return { startLine: 0, endLine: -1, expanded: false, lines: [], references: [], blockIndexes: [] };
+  }
+  const expand = options.expandToBlockBoundary ?? true;
+  let blockIndexes = [];
+  const requestedFrom = from;
+  const requestedTo = to;
+  if (expand) {
+    const aligned = alignToBlocks(parsed, from, to);
+    from = Math.max(0, Math.min(aligned.startLine, total - 1));
+    to = Math.min(total - 1, Math.max(aligned.endLine, from));
+    blockIndexes = aligned.blockIndexes;
+  } else {
+    for (let index = 0; index < parsed.blocks.length; index++) {
+      const block = parsed.blocks[index];
+      if (!block) {
+        continue;
+      }
+      if (block.endLine < from || block.startLine > to) {
+        continue;
+      }
+      blockIndexes.push(index);
+    }
+  }
+  const references = parsed.references.filter((hit) => hit.line >= from && hit.line <= to);
+  return {
+    startLine: from,
+    endLine: to,
+    expanded: from !== requestedFrom || to !== requestedTo,
+    lines: parsed.lines.slice(from, to + 1),
+    references,
+    blockIndexes
+  };
+}
+
 // src/core/idInsertionPatch.ts
 function buildInsertPatch(lines, insertAfterLine, propertyLine) {
   return buildInsertLinesPatch(lines, insertAfterLine, [propertyLine]);
@@ -2234,9 +2486,14 @@ function printHelp() {
   index                       \u91CD\u5EFA\u7D22\u5F15
   stats                       \u7D22\u5F15\u4E0E\u7B14\u8BB0\u5E93\u7EDF\u8BA1
   blockRef <uuid...>          \u6309 UUID \u8BFB\u5757\u53CA\u5168\u90E8\u5B50\u5757\uFF08--compact --depth N\uFF09
+  blockRef --file X --start N --end M
+                              \u6309\u884C\u8BFB\u4E00\u8282\uFF08\u8303\u56F4\u5185\u5F15\u7528\u5C31\u5730\u5C55\u5F00\uFF0C--max N\uFF09
   blockNote <\u6587\u4EF6>            \u6574\u7BC7\u5C55\u5F00\u5757\u5F15\u7528\uFF08--max N\uFF09
+  blockNote <\u6587\u4EF6> --summary  \u5F15\u7528\u89C4\u6A21\u6458\u8981\uFF08\u4E0D\u5C55\u5F00\uFF0C\u4E0D\u4F1A\u88AB\u622A\u65AD\uFF09
   blockBacklinks <uuid>       \u67E5\u8C01\u5F15\u7528\u4E86\u8FD9\u4E2A\u5757
   blockFind --query X         \u641C\u5757\uFF08--file P --headings --level N --limit N\uFF09
+  blockFind --file X --outline
+                              \u7B14\u8BB0\u76EE\u5F55\uFF08\u884C\u8303\u56F4 + \u5F15\u7528\u6570\uFF0C--level N --limit N\uFF09
   blockCheck <\u6587\u4EF6>           \u5BA1\u8BA1 id:: \u4E0E\u5F15\u7528
   blockNewId                  \u751F\u6210\u65B0\u7684\u5757 ID \u4E0E\u5F15\u7528\u6587\u672C
 
@@ -2299,11 +2556,86 @@ async function main() {
       return;
     }
     case "blockRef": {
-      const uuids = positional.map((s) => s.replace(/^\(\(|\)\)$/g, "").trim().toLowerCase());
-      if (uuids.length === 0)
-        throw new Error("\u9700\u8981\u81F3\u5C11\u4E00\u4E2A UUID");
-      let { index, note } = loadIndex(root, cachePath, opts);
+      const { index: refIndex, note: refNote } = loadIndex(root, cachePath, opts);
       const maxDepth = num(opts.depth) ?? 3;
+
+      // 按行读：与按 UUID 读是两条并列路径，先分流。
+      // 必须在 uuids 校验之前，否则会被「需要一个 UUID」挡掉。
+      if (str(opts.file) && opts.start !== void 0) {
+        const lineRel = resolveRel(refIndex, str(opts.file));
+        if (!refIndex.files[lineRel])
+          throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${lineRel}`);
+        const lineContent = fs2.readFileSync(path2.join(root, lineRel), "utf8");
+        const lineParsed = parseMarkdown(lineRel, lineContent, { tabSize: 4 });
+
+        // CLI 参数按 1-based 收，内部统一 0-based。
+        const startLine = Math.max(0, (num(opts.start) ?? 1) - 1);
+        const endValue = num(opts.end);
+        const endLine = endValue !== void 0 ? Math.max(0, endValue - 1) : Math.max(0, lineParsed.lines.length - 1);
+
+        const slice = sliceLines(lineParsed, startLine, endLine);
+        if (slice.lines.length === 0) {
+          throw new Error(
+            `\u8BF7\u6C42\u7684\u884C\u8303\u56F4\u8D85\u51FA\u8BE5\u7B14\u8BB0\uFF08\u5171 ${lineParsed.lines.length} \u884C\uFF09`
+          );
+        }
+
+        // 为范围内的引用加载目标文件（含嵌套引用可达的文件）。
+        const lineStart = [lineRel];
+        for (const hit of slice.references) {
+          for (const target of refIndex.ids[hit.uuid] ?? [])
+            lineStart.push(target);
+        }
+        const lineGraph = loadPartial(root, refIndex, lineStart, maxDepth);
+        const lineBudget = num(opts.max) ?? 2e4;
+
+        // 关键：把引用的行号换算成「切片内的相对行号」。
+        // 展开器按行号索引切片数组，而 parsed.references 记的是原文件绝对行号，
+        // 不换算的话只要起始行不是 0，范围内的引用一处也展不开。
+        const lineRefs = slice.references.map((hit) => ({ ...hit, line: hit.line - slice.startLine }));
+
+        const lineResult = buildExpandedNoteWithBudget(
+          { lines: slice.lines, references: lineRefs },
+          {
+            includeHeader: false,
+            maxChars: lineBudget,
+            resolve: (uuid) =>
+              resolveBlock(lineGraph, uuid, {
+                includeChildren: true,
+                maxDepth,
+                maxChars: Math.min(lineBudget, 8e3)
+              }).text
+          }
+        );
+
+        const header = [
+          `${lineRel} \u7B2C ${slice.startLine + 1}\u2013${slice.endLine + 1} \u884C\uFF08\u5171 ${slice.lines.length} \u884C\uFF09`,
+          slice.expanded ? "\uFF08\u5DF2\u5BF9\u9F50\u5230\u5B8C\u6574\u5757\u8FB9\u754C\uFF09" : "",
+          `\u672C\u8303\u56F4\u5185 ${slice.references.length} \u5904\u5F15\u7528\uFF0C\u5C55\u5F00 ${lineResult.expandedCount} \u5904\u3002`
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+        if (opts.verbose)
+          console.error(`[${refNote}]`);
+        console.log(header + "\n\n" + lineResult.text);
+
+        if (lineResult.skipped.length > 0) {
+          console.error(
+            `\n[\u9884\u7B97\u4E0D\u8DB3\uFF0C${lineResult.skipped.length} \u5904\u5F15\u7528\u672A\u5C55\u5F00\u3002\u7F29\u5C0F\u884C\u8303\u56F4\uFF0C\u6216\u7528 blockRef \u6309 UUID \u5355\u72EC\u8BFB\u3002]`
+          );
+        }
+        return;
+      }
+
+      const uuids = positional.map((s) => s.replace(/^\(\(|\)\)$/g, "").trim().toLowerCase());
+      if (uuids.length === 0) {
+        if (str(opts.file)) {
+          throw new Error("\u6309\u884C\u8BFB\u9700\u8981 --start\uFF1A\u4F8B\u5982 blockRef --file \"pages/\u50B2\u5A07.md\" --start 2624 --end 2630");
+        }
+        throw new Error("\u9700\u8981\u81F3\u5C11\u4E00\u4E2A UUID\uFF0C\u6216\u7528 --file + --start \u6309\u884C\u8BFB");
+      }
+      let { index, note } = { index: refIndex, note: refNote };
       let rels = [];
       const missing = [];
       for (const u of uuids) {
@@ -2361,6 +2693,54 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
       }
       const maxDepth = num(opts.depth) ?? 3;
       const graph = loadPartial(root, index, start, maxDepth);
+
+      // summary 模式：只给「目标首行 + 子块数 + 字符数」，不做展开。
+      // 因为不展开，所以永远不会被 --max 截断。
+      if (opts.summary) {
+        const out = [];
+        out.push(`# ${rel}`);
+        out.push(`${parsed.lines.length} \u884C\u539F\u6587\uFF0C\u5171 ${parsed.references.length} \u5904\u5757\u5F15\u7528\u3002`);
+        if (parsed.references.length === 0) {
+          out.push("\u8FD9\u7BC7\u7B14\u8BB0\u6CA1\u6709\u5757\u5F15\u7528\u3002");
+          console.log(out.join("\n\n"));
+          return;
+        }
+        out.push("\u6BCF\u5904\u5F15\u7528\u53EA\u7ED9\u76EE\u6807\u5757\u9996\u884C\u4E0E\u89C4\u6A21\u3002\u8981\u8BFB\u5168\u6587\u7528 blockRef \u4F20 UUID\uFF0C\u6216\u6309\u884C\u8BFB\u7528 --start/--end\u3002");
+        const items = [];
+        for (const hit of parsed.references) {
+          const targets = index.ids[hit.uuid] ?? [];
+          if (targets.length === 0) {
+            items.push(`- \u7B2C ${hit.line + 1} \u884C \`${hit.uuid}\` \u2192 \u26A0 \u76EE\u6807\u5757\u4E0D\u5B58\u5728`);
+            continue;
+          }
+          const targetRel = targets[0];
+          const targetParsed = graph.getParsedFile(targetRel);
+          if (!targetParsed) {
+            items.push(`- \u7B2C ${hit.line + 1} \u884C \`${hit.uuid}\` \u2192 \uFF08\u5757\u6570\u636E\u7F3A\u5931\uFF09`);
+            continue;
+          }
+          const blockIndexesForUuid = targetParsed.blocksById.get(hit.uuid) ?? [];
+          const blockIndex = blockIndexesForUuid[0];
+          if (blockIndex === void 0) {
+            items.push(`- \u7B2C ${hit.line + 1} \u884C \`${hit.uuid}\` \u2192 \u26A0 \u76EE\u6807\u5757\u4E0D\u5B58\u5728`);
+            continue;
+          }
+          const block = targetParsed.blocks[blockIndex];
+          const title = block ? getBlockTitle(block.ownLines[0] ?? "") : "";
+          const size = block ? measureSubtree(targetParsed, blockIndex) : { lines: 0, chars: 0 };
+          const childCount = block ? block.children.length : 0;
+          const dup = targets.length > 1 ? `\uFF08\u53E6\u6709 ${targets.length - 1} \u5904\u91CD\u590D\u5B9A\u4E49\uFF09` : "";
+          items.push(
+            `- \u7B2C ${hit.line + 1} \u884C \`${hit.uuid}\` \u2192 ${title} (${childCount} \u5B50\u5757, ${size.chars} \u5B57\u7B26)${dup}`
+          );
+        }
+        out.push(items.join("\n"));
+        if (opts.verbose)
+          console.error(`[${note}]`);
+        console.log(out.join("\n\n"));
+        return;
+      }
+
       const budget = num(opts.max) ?? 6e4;
       const result = buildExpandedNoteWithBudget(
         { lines: parsed.lines, references: parsed.references },
@@ -2428,6 +2808,44 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
       const headingsOnly = !!opts.headings;
       const headingLevel = num(opts.level);
       const fileOpt = str(opts.file);
+
+      // 目录模式：必须指定 --file，与查询词无关。
+      // 若同时给了 --query 也忽略它——要看的是「这篇有哪些节」，
+      // 而不是「哪些节的标题里有这个词」（后者用普通搜索）。
+      if (opts.outline) {
+        if (!fileOpt) {
+          throw new Error('\u76EE\u5F55\u6A21\u5F0F\u9700\u8981 --file\uFF1A\u4F8B\u5982 --file "pages/\u50B2\u5A07.md" --outline');
+        }
+        const outlineRel = resolveRel(index, fileOpt);
+        if (!index.files[outlineRel])
+          throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${outlineRel}`);
+        const outlineContent = fs2.readFileSync(path2.join(root, outlineRel), "utf8");
+        const outlineParsed = parseMarkdown(outlineRel, outlineContent, { tabSize: 4 });
+
+        // 目录默认给 200 条：标题多的笔记按搜索的 20 条截断，目录就失去意义了。
+        const outlineLimit = num(opts.limit) ?? 200;
+        const outlineOptions = { limit: outlineLimit, maxLevel: headingLevel };
+        const entries = buildNoteOutline(outlineParsed, outlineOptions);
+        const collapsed = outlineWasCollapsed(outlineParsed, outlineOptions);
+
+        if (entries.length === 0) {
+          console.log("\u8BE5\u7B14\u8BB0\u6CA1\u6709\u6807\u9898\uFF0C\u4E5F\u6CA1\u6709\u53EF\u5217\u7684\u5757\u3002");
+          return;
+        }
+
+        const head = [
+          `${outlineRel}\uFF1A${entries.length} \u6761\uFF0C${outlineParsed.lines.length} \u884C\uFF0C\u5171 ${outlineParsed.references.length} \u5904\u5757\u5F15\u7528\u3002`,
+          "\u683C\u5F0F\uFF1A`\u8D77\u59CB\u884C\u2013\u7ED3\u675F\u884C  # \u5C42\u7EA7 \u6807\u9898  \u5F15\u7528\u6570`\u3002\u628A\u884C\u8303\u56F4\u4EA4\u7ED9 blockRef --file --start/--end \u5373\u53EF\u7CBE\u8BFB\u90A3\u4E00\u8282\u3002"
+        ];
+        if (collapsed) {
+          head.push("\u8BE5\u7B14\u8BB0\u6807\u9898\u8F83\u591A\uFF0C\u53EA\u5217\u5230\u4E8C\u7EA7\u3002\u8981\u770B\u66F4\u6DF1\u7684\u5C42\u7EA7\uFF0C\u52A0 --level 3\uFF08\u6216 4\uFF09\u3002");
+        }
+        if (opts.verbose)
+          console.error(`[${note}]`);
+        console.log(head.join("\n") + "\n\n" + renderOutline(entries));
+        return;
+      }
+
       let hits;
       if (fileOpt) {
         const rel = resolveRel(index, fileOpt);
