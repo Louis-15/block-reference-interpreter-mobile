@@ -21,13 +21,55 @@
 
 两条出路，必须选一条并写进提交说明：
 
-- **A（推荐，未做）** 把 `bri-src` 升到 0.5.6 基线，再把手改内容回写成 TS。
+- **A（推荐，未做）** 把 `bri-src` 升到最新基线，再把手改内容回写成 TS。
   前提：先确认 [0.5.6-缺陷核查报告](../../0.5.6-缺陷核查报告.md) 里的问题一在插件端是否复现——
   如果复现，回写时要一并修掉，别把 bug 抄进源码。
 - **B（现状）** 承认 `bri.js` 是「手改的产物」，以后只在 `bri.js` 上改，不再从 `bri-src` 构建。
   `bri-src` 降级为「查上游原始实现」的参考副本。
 
 选 B 的话，`bri-src` 目录要么删掉，要么改名成 `_reference/`，避免下次有人误用。
+
+### 0.1 当前状态：等 0.5.7
+
+用户正在电脑上修缺陷报告里的问题，修完会发 **0.5.7**。拿到 0.5.7 之后才做出路 A，
+**不要提前动手**。届时的操作顺序：
+
+1. **先核对 0.5.7 修了哪些**：逐条对照缺陷报告的 7 条，确认哪些已修、哪些没修、
+   修法是否与报告建议一致。**没修的要在这里补，不要以为上游都修了。**
+2. **把 `bri-src` 整个换成 0.5.7 的源码**（含 `cli.ts` / `index-store.ts` 这两个本地私有文件，
+   它们不在上游，要从旧 `bri-src` 保留）。
+3. **把 `bri.js` 里手改的部分回写成 TS**。回写清单见下方 0.2。
+4. **重新构建并逐字节对比**：`esbuild cli.ts --bundle --outfile=x.js --format=cjs
+   --platform=node --target=node18 --external:vscode`，产物的功能行为必须与现在的 `bri.js` 一致
+   （不必逐字节相同，但要跑通第九节验收清单且结果相同）。
+5. 更新本文件第零节——把「双源」改成「单源」，删掉 A/B 两条出路。
+
+### 0.2 回写清单（手改的 418 行都在这里）
+
+`bri.js` 相对 0.5.3 产物多出的东西，回写成 TS 时逐项核对：
+
+| 手改内容 | 在 `bri.js` 的位置 | 回写去处 |
+|---|---|---|
+| `computeSectionRanges` / `countReferencesInRange` / `buildNoteOutline` / `outlineWasCollapsed` / `renderOutline` | `// src/core/noteOutline.ts` 段 | 0.5.7 若已有同名文件，**优先用上游版本**，只补差异 |
+| `alignToBlocks` / `sliceLines` | `// src/core/lineSlice.ts` 段 | 同上 |
+| `blockRef` 的按行分支 | `case "blockRef"` 开头 | `cli.ts`（本地私有，每次都要自己写） |
+| `blockNote` 的 summary 分支 | `case "blockNote"` 的 `loadPartial` 之后 | `cli.ts` |
+| `blockFind` 的 outline 分支 | `case "blockFind"` 的 `fileOpt` 之后 | `cli.ts` |
+| `printHelp()` 的三行新增 | 文件末尾附近 | `cli.ts` |
+| `blockRef` 的错误提示改进 | `case "blockRef"` 的 UUID 校验处 | `cli.ts` |
+
+**回写时最容易踩的两件事：**
+
+- **变量重命名要还原**：打包产物里 `path` 变成 `path3`、`fs` 变成 `fs2`、`index` 变成 `index2`
+  （因为同名变量在不同模块重复出现）。回写 TS 时用原名。
+  实测 `bri.js` 里有 `path3` × 35、`path2` × 11、`index2` × 7、`fs2` × 7。
+- **缩进从 2 空格改成 Tab**：`bri.js` 是 2 空格，`src/**/*.ts` 是 Tab（见第二节）。
+
+**按行读的行号换算**（第八节第一条）如果 0.5.7 没修，回写时必须保留手机版的修法：
+
+```ts
+const lineRefs = slice.references.map((hit) => ({ ...hit, line: hit.line - slice.startLine }));
+```
 
 ---
 
@@ -360,10 +402,11 @@ fs.writeFileSync(p, toCRLF(fs.readFileSync(p,"utf8")));
 
 按优先级：
 
-1. **「双源」问题**（第零节）—— 最高优先级，因为它是隐性炸弹。
+1. **「双源」问题**（第零节）—— 最高优先级，因为它是隐性炸弹。**等 0.5.7 到了再做，见 0.1 的操作顺序。**
 2. **目录行范围可能短于子树**：`noteOutline.ts` 的兜底是
    `if (endLine < block.startLine) endLine = block.endLine`，应改成
    `endLine < block.endLine`。本库 4 个条目受影响（0.03%），见缺陷报告第三节。
+   **若 0.5.7 已修，本项自动关闭；若没修，回写时补上。**
 3. **全三级标题折叠为空**：`buildNoteOutline` 在 `headings.length > 40` 且全部为 `###` 时
    返回空数组。本库暂无实例，但代码没保证。修法见缺陷报告第四节。
 4. **`--ttl` 单位**（第八节）。
@@ -372,3 +415,7 @@ fs.writeFileSync(p, toCRLF(fs.readFileSync(p,"utf8")));
 
 修任何一条之前，先读 [0.5.6-缺陷核查报告](../../0.5.6-缺陷核查报告.md) 的对应章节，
 那里有复现步骤和修复建议。
+
+**0.5.7 到达后，逐条核对上表 2–5 是否已被上游修复**，把结果写回本文件，
+别默认「用户说修了就等于全修了」——报告里有些条目我当时标的是「低」，
+上游可能选择不修。
