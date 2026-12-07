@@ -1935,6 +1935,16 @@ var SKIP_DIRS = /* @__PURE__ */ new Set([
 ]);
 function walkMarkdown(root) {
   const out = [];
+  let scanAbs = root;
+  let scanRel = "";
+  try {
+    const pagesDir = path.join(root, "pages");
+    if (fs.statSync(pagesDir).isDirectory()) {
+      scanAbs = pagesDir;
+      scanRel = "pages";
+    }
+  } catch {
+  }
   const visit = (abs, rel) => {
     let items;
     try {
@@ -1955,7 +1965,7 @@ function walkMarkdown(root) {
       }
     }
   };
-  visit(root, "");
+  visit(scanAbs, scanRel);
   return out;
 }
 function emptyIndex(root) {
