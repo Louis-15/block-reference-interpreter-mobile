@@ -359,6 +359,98 @@ console.log("文件数", total, "失败", fail);
 **改 `INDEX_VERSION` 会让所有人的缓存失效，下一次调用多花 0.5 秒左右。** 只在
 `files` / `ids` / `refs` / `byFile` 的结构真的变了时才改，改注释不算。
 
+### 8.1 工作区挂载点：删了就锁死整个工作区
+
+`.rikkahub-backup` 不是笔记库里的普通子目录，它是 RikkaHub 工作区的**独立 bind mount**。
+它的存在是「备份免审批、改笔记需审批」这套机制的前提——审批判定靠
+`WorkspaceBackend.isWritable()` 比较 `writableRoots` 与 `approvalRoots` 的最长匹配长度，
+备份目录必须作为独立的 `writable=true` 挂载点出现，否则备份写入也要弹审批。
+
+**踩过的坑（2026-12-08）**：在挂载点内部用 `rmdir -p` 清理测试目录：
+
+```bash
+rmdir -p "$VAULT/.rikkahub-backup/2026-12-08/040353/pages"   # ❌ 绝对不能这么写
+```
+
+`rmdir -p` 会**递归删除所有空的父目录**，一路删到 `.rikkahub-backup` 本身。
+后果不是「备份目录没了」，而是**整个 Project 工作区直接不可用**：
+
+```
+me.rerere.workspace.WorkspaceMountUnavailableException:
+Mounted directories are unavailable (missing, or storage permission not granted):
+/storage/emulated/0/笔记同步/知识库/.rikkahub-backup
+Fix or remove them in the workspace settings.
+```
+
+任何 `ls`、任何文件写入都抛这个异常，连用 `workspace_write_file` 重建目录都做不到——
+因为校验发生在操作之前。
+
+**原因**（`WorkspaceManager.kt`）：
+
+```kotlin
+private fun requireMountsAvailable(extraMounts: List<WorkspaceBindMount>) {
+    val unavailable = extraMounts.filterNot { it.source.isDirectory }
+    if (unavailable.isNotEmpty()) {
+        throw WorkspaceMountUnavailableException(unavailable.map { it.target })
+    }
+}
+```
+
+`shellContext()`（第 271 行）和 `writeAbsoluteText` 路径（第 303 行）都先调它。
+**只要有任何一个挂载源不是目录，整个工作区全部操作失败**，不只是那个目录。
+
+**硬规则**：
+
+| 禁止 | 替代做法 |
+|---|---|
+| `rmdir -p <挂载点>/...` | 只删具体的时间戳子目录：`rm -rf <挂载点>/2026-12-08` |
+| `rm -rf <挂载点>` | 永远不删挂载点本身 |
+| 在文件管理器里清空隐藏目录 | 挂载点里放一个 `.keep` 文件，别让它看起来是空目录 |
+
+**清理备份的正确写法**：
+
+```bash
+# 只删过期的日期目录，绝不碰挂载点
+find "$VAULT/.rikkahub-backup" -maxdepth 1 -type d -name '20*' -mtime +30 -exec rm -rf {} +
+```
+
+**恢复方式**（挂载源消失后只能手动修）：
+
+1. 用文件管理器或 Termux 重建目录：`mkdir -p "<笔记库根>/.rikkahub-backup"`
+2. 回到工作区设置 →「文件」，对那条报错的挂载重新保存一次
+3. 确认 `mount | grep rikkahub-backup` 有输出
+
+**验证挂载是否独立**（inode 必须与笔记库根不同）：
+
+```bash
+stat -c '%i %n' "$VAULT" "$VAULT/.rikkahub-backup"
+# 两个数字不同 = 是独立挂载点
+```
+
+### 8.2 备份目录的布局约定
+
+`.rikkahub-backup/` 下按「日期 / 时刻 / 原始相对路径」三层组织：
+
+```
+.rikkahub-backup/
+└── 2026-12-08/
+    └── 041414/
+        ├── pages/
+        │   └── 中国宗教史.md
+        └── journals/
+            └── 2026_12_08.md
+```
+
+- **日期** `YYYY-MM-DD`：按天浏览
+- **时刻** `HHMMSS`：同一天多次修改互不覆盖；冲突时追加 `_1`、`_2`
+- **原始相对路径**：保留 `pages/`、`journals/` 前缀，恢复时 `cp -a` 即可原样还原，
+  也避免 `pages/A.md` 与 `journals/A.md` 同名冲突
+
+一次操作改多个文件时**共用一个时刻目录**，恢复时可以整批回滚。
+
+该目录不参与 `bri` 索引（`walkMarkdown` 只扫 `pages/` 与 `journals/`），
+实测新建后 `files` / `blocksWithId` / `duplicateIds` 均无变化，不需要改代码。
+
 ---
 
 ## 九、验收清单（照抄执行）
