@@ -20,7 +20,7 @@ Tine 语法细节见 [Skills/block-reference-interpreter-mobile/references/gramm
 |---|---|
 | `bri-src` 基线 | **0.5.7**（`package.json` 可查） |
 | 构建命令 | `esbuild cli.ts --bundle --outfile=bri.js --format=cjs --platform=node --target=node18 --external:vscode` |
-| 产物 | **3046 行 / 99666 字节**（含 journals 支持），md5 `eb8941e5dbf70ff6ecbc4a3e9ca19d67` |
+| 产物 | **3011 行 / 99552 字节**（含 journals 支持与行号修复），md5 `eb8941e5dbf70ff6ecbc4a3e9ca19d67` |
 | 可复现性 | 加入 journals 支持前连续构建三次 md5 一致；当前版本有本地手改，与 esbuild 产物不再等价 |
 
 **0.5.7 同步时做的事**（2026-12-08）：
@@ -33,35 +33,58 @@ Tine 语法细节见 [Skills/block-reference-interpreter-mobile/references/gramm
 **从此改代码的流程**：
 
 ```bash
-# 1. 改 TS 源码（src/core/*.ts 或 cli.ts）
+# 1. 改 TS 源码（src/core/*.ts、cli.ts 或 index-store.ts）
 # 2. 构建
-cd /workspace/bri-src && esbuild cli.ts --bundle --outfile=/tmp/bri.js \
+cd bri-src && ./node_modules/.bin/esbuild cli.ts --bundle \
+  --outfile=../Skills/block-reference-interpreter-mobile/scripts/bri.js \
   --format=cjs --platform=node --target=node18 --external:vscode
 # 3. 跑第九节验收清单
-# 4. 部署到两处（第十节）
+# 4. 同步到运行时（第十节）
 ```
 
 **不要再手改 `bri.js`**——改了下次构建就丢。所有改动必须落在 `bri-src/` 里。
 
-### 0.0 ⚠️ 当前状态：`bri-src/` 不在本仓库，journals 支持是手改进 `bri.js` 的
+### 0.0 源码已入库，`bri.js` 由 `bri-src/` 构建
 
-2026-12-08 加了 `journals/` 索引支持（`walkMarkdown` 与 `resolveRel`），**是直接改的 `bri.js`**，
-因为 `bri-src/` 从来没提交进这个仓库（`git log --all -- '*cli.ts'` 为空），当时也不在 Project 工作区里。
+**`bri-src/` 现在在本仓库里**（2026-12-08 从旧工作区迁入），是完整的上游 v0.5.7 源码
+加上本地私有的 `cli.ts` / `index-store.ts`。**改代码请改 `bri-src/`，不要再手改 `bri.js`。**
 
-后果：**下次从 `bri-src/` 重新构建，这两处改动会丢。** 重建前必须先做以下之一：
+构建命令：
 
-1. 把同样的改动补进 `bri-src/cli.ts` / `bri-src/index-store.ts`（推荐），或
-2. 从 `bri.js` 反向 diff 出来再补进源码。
+```bash
+cd bri-src
+npm install --no-audit --no-fund          # 只需一次；esbuild 可单独装
+./node_modules/.bin/esbuild cli.ts --bundle --outfile=../Skills/block-reference-interpreter-mobile/scripts/bri.js \
+  --format=cjs --platform=node --target=node18 --external:vscode
+```
 
-改动要点（补源码时照这个来）：
+产物 **3011 行 / 99552 字节**，语法检查 `node --check` 必须通过。
+
+**注意 `npm install` 可能失败**：Node 18 下 `npm install` 全量安装会报
+`Exit handler never called!`（某个依赖的 tarball 校验失败）。绕过办法是只装构建需要的：
+
+```bash
+npm install --no-save --no-audit --no-fund esbuild
+```
+
+`vitest` 在 Node 18 上跑不起来（rolldown 依赖 `node:util` 的 `styleText`，要 Node 20+），
+所以**单元测试在本机无法执行**，只能靠构建后对真实笔记库跑验收。
+
+### 0.0.1 本地对上游 v0.5.7 的全部改动
+
+以下改动都已写进 `bri-src/` 的源码（不再是手改产物）：
 
 | 位置 | 原行为 | 现行为 |
 |---|---|---|
 | `index-store.ts` `walkMarkdown` | 只找 `root/pages`，有就只扫它 | 找 `root/pages` **和** `root/journals`（大小写不敏感），有就都扫；都没有才退回扫 `root` |
-| `index-store.ts` `INDEX_VERSION` | 1 | **2**（结构没变，但缓存内容变了，必须 +1 强制重建） |
-| `index-store.ts` `SKIP_DIRS` | 无 `assets` | 加入 `assets`（之前只靠「只扫 pages」间接排除，现在回退模式会扫到） |
-| `cli.ts` `resolveRel` | 只补 `pages/${p}` 前缀 | 遍历 `NOTE_DIR_NAMES`（`["pages","journals"]`）依次试前缀 |
-| 两处 `printHelp` / 报错文案 | 示例写死某个具体笔记名 | 改为通用占位 `pages/示例笔记.md`，行号示例改 `100–120` |
+| `index-store.ts` `INDEX_VERSION` | 1 | **2**（缓存内容变了，必须 +1 强制重建） |
+| `index-store.ts` `SKIP_DIRS` | 无 `assets` | 加入 `assets`（回退模式会扫到，必须排除） |
+| `index-store.ts` `NOTE_DIR_NAMES` | 不存在 | 新增并导出 `['pages','journals']`，供 `walkMarkdown` 与 `cli.ts` 共用 |
+| `src/core/blockLine.ts` `splitLines` | 末尾换行符会产生多余空串 | **去掉末尾空串**（见 8.3） |
+| `cli.ts` `resolveRel` | 只补 `pages/${p}` 前缀 | 遍历 `NOTE_DIR_NAMES` 依次试前缀 |
+| `cli.ts` `blockRef --file` 输出 | `header + '\n\n' + text`，内容无起点标记 | 加 `── 第 N–M 行原文 ──` 锚点（见 8.3） |
+| `cli.ts` 两处报错文案 | 示例写死 `pages/傲娇.md` | 改为 `pages/示例笔记.md`，行号示例 `100–120` |
+| `src/test/blockParser.test.ts` | 断言末尾空串存在 | 改为断言无空串，并补 3 个边界用例 |
 
 ### 0.1 上游没有 CLI 层
 
@@ -89,7 +112,7 @@ cd /workspace/bri-src && esbuild cli.ts --bundle --outfile=/tmp/bri.js \
 上游 GitHub (Louis-15/block-reference-interpreter)
    v0.5.7 源码 ──→ bri-src/  (TS 源码，本地加了 cli.ts + index-store.ts)
                         │
-                        └─ esbuild ─→ bri.js 3046 行 / 99666 字节（**唯一真源**）
+                        └─ esbuild ─→ bri.js 3011 行 / 99552 字节（**由 bri-src/ 构建**）
                                           │
                       ┌───────────────────┴───────────────────┐
                       ↓                                       ↓
@@ -160,8 +183,8 @@ cd /workspace/bri-src && esbuild cli.ts --bundle --outfile=/tmp/bri.js \
 `apt-get install` 会因内存不足被 OOM kill（实测 signal 9）。**不要试图装工具。**
 
 **esbuild 能打包**：`esbuild cli.ts --bundle --outfile=bri.js --format=cjs
---platform=node --target=node18 --external:vscode`。0.5.7 同步后产物是 **3046 行 / 99666 字节**，
-md5 `eb8941e5dbf70ff6ecbc4a3e9ca19d67`（此为加入 journals 支持后的本地改动版）。
+--platform=node --target=node18 --external:vscode`。当前产物是 **3011 行 / 99552 字节**，由本仓库的 `bri-src/` 构建。
+**不要再手改 `bri.js`**，改源码后重新构建。
 这是改代码的**唯一正确路径**（见第零节）。
 
 **HOME 是 `/root`**，索引缓存默认在 `/root/.cache/bri/index.json`（几百篇的库约几十 KB），可写。
@@ -451,6 +474,83 @@ stat -c '%i %n' "$VAULT" "$VAULT/.rikkahub-backup"
 该目录不参与 `bri` 索引（`walkMarkdown` 只扫 `pages/` 与 `journals/`），
 实测新建后 `files` / `blocksWithId` / `duplicateIds` 均无变化，不需要改代码。
 
+### 8.3 行号：`split(\n)` 的末尾空串与输出锚点
+
+**症状**：`bri` 报的「共 N 行」比实际多 1，AI 据此汇报行号时偏移一行；
+`--start N` 读到不存在的行也不报错，静默返回空内容。
+
+**根因一：`split('\n')` 的末尾空串**
+
+JS 的 `split` 按分隔符切分，内容以换行结尾时必然多出一个空元素：
+
+```javascript
+'a\nb\n'.split('\n')   // => ['a', 'b', '']   长度 3，真实只有 2 行
+'a\nb'.split('\n')     // => ['a', 'b']       长度 2，正确
+```
+
+所以**同一个笔记，末尾有无换行符会导致行数差 1**。实测当前网文笔记库：
+
+```
+末尾有换行: 493 篇（旧版会多报 1 行）
+末尾无换行: 669 篇（旧版准确）
+```
+
+修复在 `src/core/blockLine.ts` 的 `splitLines`：切分后若末尾元素为空串就 `pop()`。
+注意这会改变空文件的语义（`''` 从 `['']` 变成 `[]`），`sliceLines` 已有 `total === 0` 的保护，
+但新增边界行为需同步到测试。
+
+**根因二：输出里的分隔空行让模型数错**
+
+旧版输出拼接是 `console.log(header + '\n\n' + lineResult.text)`，
+`\n\n` 产生一个独立空行：
+
+```
+[1] pages/x.md 第 1–6 行（共 6 行）
+[2] 本范围内 0 处引用，展开 0 处。
+[3]                                     ← 空行
+[4] - # 1 章节                          ← 模型从这行开始数会得到「第 1 行」
+```
+
+模型若把空行当成第 1 行，整体偏移 +1，于是把第 3 行的内容报成第 4 行。
+
+修复：在内容前插入显式锚点，给出内容起点与行范围：
+
+```
+pages/x.md 第 1–5 行（共 5 行）
+本范围内 0 处引用，展开 0 处。
+
+── 第 1–5 行原文 ──
+- # 1 章节
+```
+
+**两个修复必须一起做**：只修 `splitLines`，「共 N 行」准了但模型仍从空行起数；
+只加锚点，行数声明仍然是错的。
+
+**验证方法**：对同一篇笔记，`awk 'END{print NR}'` 得到的行数应与 `bri` 报的「共 N 行」一致。
+抽样 60 篇实测全部一致。
+
+`.rikkahub-backup/` 下按「日期 / 时刻 / 原始相对路径」三层组织：
+
+```
+.rikkahub-backup/
+└── 2026-12-08/
+    └── 041414/
+        ├── pages/
+        │   └── 中国宗教史.md
+        └── journals/
+            └── 2026_12_08.md
+```
+
+- **日期** `YYYY-MM-DD`：按天浏览
+- **时刻** `HHMMSS`：同一天多次修改互不覆盖；冲突时追加 `_1`、`_2`
+- **原始相对路径**：保留 `pages/`、`journals/` 前缀，恢复时 `cp -a` 即可原样还原，
+  也避免 `pages/A.md` 与 `journals/A.md` 同名冲突
+
+一次操作改多个文件时**共用一个时刻目录**，恢复时可以整批回滚。
+
+该目录不参与 `bri` 索引（`walkMarkdown` 只扫 `pages/` 与 `journals/`），
+实测新建后 `files` / `blocksWithId` / `duplicateIds` 均无变化，不需要改代码。
+
 ---
 
 ## 九、验收清单（照抄执行）
@@ -462,7 +562,11 @@ B="node /skills/block-reference-interpreter-mobile/scripts/bri.js"
 $B help                                   # 帮助文本与实际能力一致
 $B stats --root "$R"                      # 记下 files / blocksWithId 作为基线
 $B blockFind --query "期待感" --root "$R"
+
+# 行数必须与 awk 一致（8.3 的回归判据）
+awk 'END{print NR}' "$R/pages/<你的笔记>.md"
 $B blockFind --file "pages/<你的笔记>.md" --outline --root "$R" | head -1
+# 两处报的「共 N 行」必须相同；末尾有无换行符都要一致
 $B blockFind --file "pages/<你的笔记>.md" --headings --level 2 --root "$R" | head -1
 $B blockRef --file "pages/<你的笔记>.md" --start <起> --end <止> --root "$R" | head -2
                                         # 记下「共 N 行 / M 处引用 / 展开 M 处」
@@ -560,18 +664,32 @@ console.log("范围短于子树:",short, short===0?"✅":"❌");
 
 **没有发版流程。** 这个 skill 不分版本、不打标签，改动直接落盘生效。
 
-**两处同步**（每次改完都要做）：
+**改代码的完整链路**（四步，顺序不能乱）：
+
+```bash
+cd /workspace/block-reference-interpreter-mobile
+
+# 1. 改 bri-src/ 里的 TS 源码
+# 2. 构建，产物直接写进仓库
+cd bri-src && ./node_modules/.bin/esbuild cli.ts --bundle \
+  --outfile=../Skills/block-reference-interpreter-mobile/scripts/bri.js \
+  --format=cjs --platform=node --target=node18 --external:vscode
+cd ..
+
+# 3. 验收（第九节），通过后同步到运行时
+cp -a Skills/. /skills/
+chmod +x /skills/block-reference-interpreter-mobile/scripts/bri.js
+
+# 4. 确认两边一致
+diff Skills/block-reference-interpreter-mobile /skills/block-reference-interpreter-mobile
+```
+
+**两处位置**：
 
 | 位置 | 说明 |
 |---|---|
-| `/skills/block-reference-interpreter-mobile/` | RikkaHub 运行时实际加载的位置，改完必须同步 |
-| `/workspace/block-reference-interpreter-mobile/Skills/block-reference-interpreter-mobile/` | git 仓库（Project 工作区内） |
-
-```bash
-# 仓库 → 运行时
-cp -a /workspace/block-reference-interpreter-mobile/Skills/. /skills/
-chmod +x /skills/block-reference-interpreter-mobile/scripts/bri.js
-```
+| `/skills/block-reference-interpreter-mobile/` | RikkaHub 运行时实际加载的位置 |
+| `Skills/block-reference-interpreter-mobile/` | git 仓库（Project 工作区内） |
 
 **换行符统一用 LF。** 仓库和运行时都用 LF，不要转 CRLF——早期版本因为 Windows 端
 verysync 同步而转过 CRLF，导致 `git status` 满屏假改动，已废弃该做法。

@@ -62,6 +62,9 @@ function isAtxHeadingLine(line) {
 }
 function splitLines(content) {
   const lines = content.split("\n").map((line) => line.endsWith("\r") ? line.slice(0, -1) : line);
+  if (lines.length > 0 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
   const first = lines[0];
   if (first !== void 0 && first.charCodeAt(0) === 65279) {
     lines[0] = first.slice(1);
@@ -932,6 +935,7 @@ function collectReferencesWithin(index, result) {
     seen.add(key);
     collected.push({ uuid: hit.uuid, line: hit.line });
   }
+  void index;
   return collected;
 }
 function resolveInternal(index, uuid, depth, options, visited, budget) {
@@ -2292,7 +2296,6 @@ function renderOutline(entries, options = {}) {
 var fs = __toESM(require("node:fs"));
 var path = __toESM(require("node:path"));
 var INDEX_VERSION = 2;
-var NOTE_DIR_NAMES = ["pages", "journals"];
 var SKIP_DIRS = /* @__PURE__ */ new Set([
   "logseq",
   "assets",
@@ -2304,9 +2307,10 @@ var SKIP_DIRS = /* @__PURE__ */ new Set([
   ".tine-trash",
   "bak"
 ]);
+var NOTE_DIR_NAMES = ["pages", "journals"];
 function walkMarkdown(root) {
   const out = [];
-  function visit(abs, rel) {
+  const visit = (abs, rel) => {
     let items;
     try {
       items = fs.readdirSync(abs, { withFileTypes: true });
@@ -2314,18 +2318,16 @@ function walkMarkdown(root) {
       return;
     }
     for (const e of items) {
-      if (e.name.startsWith("."))
-        continue;
+      if (e.name.startsWith(".")) continue;
       const a = path.join(abs, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name))
-          visit(a, r);
+        if (!SKIP_DIRS.has(e.name)) visit(a, r);
       } else if (e.name.toLowerCase().endsWith(".md")) {
         out.push({ abs: a, rel: r });
       }
     }
-  }
+  };
   let rootItems;
   try {
     rootItems = fs.readdirSync(root, { withFileTypes: true });
@@ -2334,14 +2336,11 @@ function walkMarkdown(root) {
   }
   const noteDirs = [];
   for (const e of rootItems) {
-    if (!e.isDirectory() || e.name.startsWith("."))
-      continue;
-    if (NOTE_DIR_NAMES.includes(e.name.toLowerCase()))
-      noteDirs.push(e.name);
+    if (!e.isDirectory() || e.name.startsWith(".")) continue;
+    if (NOTE_DIR_NAMES.includes(e.name.toLowerCase())) noteDirs.push(e.name);
   }
   if (noteDirs.length > 0) {
-    for (const name of noteDirs)
-      visit(path.join(root, name), name);
+    for (const name of noteDirs) visit(path.join(root, name), name);
     return out;
   }
   visit(root, "");
@@ -2371,8 +2370,7 @@ function addFile(index, entry) {
     ids.push(uuid);
     const list = index.ids[uuid];
     if (list) {
-      if (!list.includes(entry.rel))
-        list.push(entry.rel);
+      if (!list.includes(entry.rel)) list.push(entry.rel);
     } else {
       index.ids[uuid] = [entry.rel];
     }
@@ -2385,34 +2383,26 @@ function addFile(index, entry) {
     } else {
       index.refs[hit.uuid] = [[entry.rel, hit.line]];
     }
-    if (!refs.includes(hit.uuid))
-      refs.push(hit.uuid);
+    if (!refs.includes(hit.uuid)) refs.push(hit.uuid);
   }
   index.byFile[entry.rel] = { ids, refs };
 }
 function removeFileEntries(index, rel) {
   const rec = index.byFile[rel];
-  if (!rec)
-    return;
+  if (!rec) return;
   for (const uuid of rec.ids) {
     const list = index.ids[uuid];
-    if (!list)
-      continue;
+    if (!list) continue;
     const rest = list.filter((p) => p !== rel);
-    if (rest.length > 0)
-      index.ids[uuid] = rest;
-    else
-      delete index.ids[uuid];
+    if (rest.length > 0) index.ids[uuid] = rest;
+    else delete index.ids[uuid];
   }
   for (const uuid of rec.refs) {
     const list = index.refs[uuid];
-    if (!list)
-      continue;
+    if (!list) continue;
     const rest = list.filter(([p]) => p !== rel);
-    if (rest.length > 0)
-      index.refs[uuid] = rest;
-    else
-      delete index.refs[uuid];
+    if (rest.length > 0) index.refs[uuid] = rest;
+    else delete index.refs[uuid];
   }
   delete index.byFile[rel];
 }
@@ -2434,8 +2424,7 @@ function refreshIndex(root, prev, options = {}) {
   }
   if (!prev || prev.version !== INDEX_VERSION || prev.root !== root) {
     const index2 = emptyIndex(root);
-    for (const e of entries)
-      addFile(index2, e);
+    for (const e of entries) addFile(index2, e);
     index2.files = current2;
     index2.builtAt = Date.now();
     return {
@@ -2458,8 +2447,7 @@ function refreshIndex(root, prev, options = {}) {
   for (const e of entries) {
     const old = index.files[e.rel];
     const cur = current2[e.rel];
-    if (!cur)
-      continue;
+    if (!cur) continue;
     if (!old || old[0] !== cur[0] || old[1] !== cur[1]) {
       removeFileEntries(index, e.rel);
       addFile(index, e);
@@ -2473,8 +2461,7 @@ function refreshIndex(root, prev, options = {}) {
 function readIndex(cachePath) {
   try {
     const data = JSON.parse(fs.readFileSync(cachePath, "utf8"));
-    if (data?.version !== INDEX_VERSION || typeof data.root !== "string")
-      return null;
+    if (data?.version !== INDEX_VERSION || typeof data.root !== "string") return null;
     return data;
   } catch {
     return null;
@@ -2518,8 +2505,7 @@ function parseArgs(argv) {
 var str = (v) => typeof v === "string" ? v : void 0;
 function num(v) {
   const s = str(v);
-  if (s === void 0)
-    return void 0;
+  if (s === void 0) return void 0;
   const n = Number(s);
   return Number.isFinite(n) ? n : void 0;
 }
@@ -2547,8 +2533,7 @@ function loadPartial(root, index, startRels, maxDepth) {
   for (let depth = 0; depth <= maxDepth && frontier.length > 0; depth++) {
     const next = [];
     for (const rel of frontier) {
-      if (loaded.has(rel))
-        continue;
+      if (loaded.has(rel)) continue;
       loaded.add(rel);
       let content;
       try {
@@ -2557,15 +2542,12 @@ function loadPartial(root, index, startRels, maxDepth) {
         continue;
       }
       graph.updateFile(rel, content);
-      if (depth === maxDepth)
-        continue;
+      if (depth === maxDepth) continue;
       const parsed = graph.getParsedFile(rel);
-      if (!parsed)
-        continue;
+      if (!parsed) continue;
       for (const hit of parsed.references) {
         for (const target of index.ids[hit.uuid] ?? []) {
-          if (!loaded.has(target))
-            next.push(target);
+          if (!loaded.has(target)) next.push(target);
         }
       }
     }
@@ -2593,15 +2575,12 @@ function resolveRel(index, input) {
   let p = input.replace(/\\/g, "/").replace(/^\.\//, "");
   if (path2.isAbsolute(p)) {
     const rel = path2.relative(index.root, p).replace(/\\/g, "/");
-    if (!rel.startsWith(".."))
-      return rel;
+    if (!rel.startsWith("..")) return rel;
   }
-  if (index.files[p])
-    return p;
+  if (index.files[p]) return p;
   for (const dir of NOTE_DIR_NAMES) {
     const candidate = `${dir}/${p}`;
-    if (index.files[candidate])
-      return candidate;
+    if (index.files[candidate]) return candidate;
   }
   const hit = Object.keys(index.files).find((f) => f === p || f.endsWith(`/${p}`));
   return hit ?? p;
@@ -2696,8 +2675,7 @@ async function main() {
       const maxDepth = num(opts.depth) ?? 3;
       if (str(opts.file) && opts.start !== void 0) {
         const lineRel = resolveRel(index, str(opts.file));
-        if (!index.files[lineRel])
-          throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${lineRel}`);
+        if (!index.files[lineRel]) throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${lineRel}`);
         const lineContent = fs2.readFileSync(path2.join(root, lineRel), "utf8");
         const lineParsed = parseMarkdown(lineRel, lineContent, { tabSize: 4 });
         const startLine = Math.max(0, (num(opts.start) ?? 1) - 1);
@@ -2714,8 +2692,7 @@ async function main() {
         }
         const lineStart = [lineRel];
         for (const hit of slice.references) {
-          for (const target of index.ids[hit.uuid] ?? [])
-            lineStart.push(target);
+          for (const target of index.ids[hit.uuid] ?? []) lineStart.push(target);
         }
         const lineGraph = loadPartial(root, index, lineStart, maxDepth);
         const lineBudget = num(opts.max) ?? 2e4;
@@ -2736,9 +2713,13 @@ async function main() {
           slice.expanded ? "\uFF08\u5DF2\u5BF9\u9F50\u5230\u5B8C\u6574\u5757\u8FB9\u754C\uFF09" : "",
           `\u672C\u8303\u56F4\u5185 ${slice.absoluteReferences.length} \u5904\u5F15\u7528\uFF0C\u5C55\u5F00 ${lineResult.expandedCount} \u5904\u3002`
         ].filter(Boolean).join("\n");
-        if (opts.verbose)
-          console.error(`[${note}]`);
-        console.log(header + "\n\n" + lineResult.text);
+        if (opts.verbose) console.error(`[${note}]`);
+        console.log(
+          `${header}
+
+\u2500\u2500 \u7B2C ${slice.startLine + 1}\u2013${slice.endLine + 1} \u884C\u539F\u6587 \u2500\u2500
+${lineResult.text}`
+        );
         if (lineResult.skipped.length > 0) {
           console.error(
             `
@@ -2751,7 +2732,7 @@ async function main() {
       if (uuids.length === 0) {
         if (str(opts.file)) {
           throw new Error(
-            '\u6309\u884C\u8BFB\u9700\u8981 --start\uFF1A\u4F8B\u5982 blockRef --file "pages/\u67D0\u7B14\u8BB0.md" --start 100 --end 120'
+            '\u6309\u884C\u8BFB\u9700\u8981 --start\uFF1A\u4F8B\u5982 blockRef --file "pages/\u793A\u4F8B\u7B14\u8BB0.md" --start 100 --end 120'
           );
         }
         throw new Error("\u9700\u8981\u81F3\u5C11\u4E00\u4E2A UUID\uFF0C\u6216\u7528 --file + --start \u6309\u884C\u8BFB");
@@ -2760,10 +2741,8 @@ async function main() {
       const missing = [];
       for (const u of uuids) {
         const list = index.ids[u];
-        if (list && list.length > 0)
-          rels.push(...list);
-        else
-          missing.push(u);
+        if (list && list.length > 0) rels.push(...list);
+        else missing.push(u);
       }
       if (missing.length > 0 && !opts.fresh) {
         ({ index, note } = loadIndex(root, cachePath, { ...opts, fresh: true }));
@@ -2771,10 +2750,8 @@ async function main() {
         missing.length = 0;
         for (const u of uuids) {
           const list = index.ids[u];
-          if (list && list.length > 0)
-            rels.push(...list);
-          else
-            missing.push(u);
+          if (list && list.length > 0) rels.push(...list);
+          else missing.push(u);
         }
       }
       const graph = loadPartial(root, index, rels, maxDepth);
@@ -2784,8 +2761,7 @@ async function main() {
         maxDepth,
         maxChars: num(opts.max) ?? 6e4
       });
-      if (opts.verbose)
-        console.error(`[${note}]`);
+      if (opts.verbose) console.error(`[${note}]`);
       const sections = [];
       for (const r of results) {
         sections.push(r.text);
@@ -2802,14 +2778,12 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
     case "blockNote": {
       const { index, note } = loadIndex(root, cachePath, opts);
       const rel = resolveRel(index, positional[0] ?? "");
-      if (!index.files[rel])
-        throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${rel}`);
+      if (!index.files[rel]) throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${rel}`);
       const content = fs2.readFileSync(path2.join(root, rel), "utf8");
       const parsed = parseMarkdown(rel, content, { tabSize: 4 });
       const start = [rel];
       for (const hit of parsed.references) {
-        for (const target of index.ids[hit.uuid] ?? [])
-          start.push(target);
+        for (const target of index.ids[hit.uuid] ?? []) start.push(target);
       }
       const maxDepth = num(opts.depth) ?? 3;
       const graph = loadPartial(root, index, start, maxDepth);
@@ -2868,8 +2842,7 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
           );
           return;
         }
-        if (opts.verbose)
-          console.error(`[${note}]`);
+        if (opts.verbose) console.error(`[${note}]`);
         console.log(body);
         return;
       }
@@ -2887,8 +2860,7 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
           }).text
         }
       );
-      if (opts.verbose)
-        console.error(`[${note}]`);
+      if (opts.verbose) console.error(`[${note}]`);
       console.log(result.text);
       if (result.skipped.length > 0) {
         console.error(
@@ -2902,8 +2874,7 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
       const { index, note } = loadIndex(root, cachePath, opts);
       const uuid = (positional[0] ?? "").replace(/^\(\(|\)\)$/g, "").trim().toLowerCase();
       const refs = index.refs[uuid] ?? [];
-      if (opts.verbose)
-        console.error(`[${note}]`);
+      if (opts.verbose) console.error(`[${note}]`);
       if (refs.length === 0) {
         console.log(`\u6CA1\u6709\u627E\u5230\u5F15\u7528 ${uuid} \u7684\u5730\u65B9\u3002`);
         return;
@@ -2933,8 +2904,7 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
     }
     case "blockFind": {
       const { index, note } = loadIndex(root, cachePath, opts);
-      if (opts.verbose)
-        console.error(`[${note}]`);
+      if (opts.verbose) console.error(`[${note}]`);
       const query = str(opts.query) ?? positional[0] ?? "";
       const limit = num(opts.limit) ?? 20;
       const headingsOnly = !!opts.headings;
@@ -2942,11 +2912,10 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
       const fileOpt = str(opts.file);
       if (opts.outline) {
         if (!fileOpt) {
-          throw new Error('\u76EE\u5F55\u6A21\u5F0F\u9700\u8981 --file\uFF1A\u4F8B\u5982 --file "pages/\u67D0\u7B14\u8BB0.md" --outline');
+          throw new Error('\u76EE\u5F55\u6A21\u5F0F\u9700\u8981 --file\uFF1A\u4F8B\u5982 --file "pages/\u793A\u4F8B\u7B14\u8BB0.md" --outline');
         }
         const outlineRel = resolveRel(index, fileOpt);
-        if (!index.files[outlineRel])
-          throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${outlineRel}`);
+        if (!index.files[outlineRel]) throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${outlineRel}`);
         const outlineContent = fs2.readFileSync(path2.join(root, outlineRel), "utf8");
         const outlineParsed = parseMarkdown(outlineRel, outlineContent, { tabSize: 4 });
         const outlineDepth = num(opts["outline-depth"]);
@@ -2969,8 +2938,7 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
             "\u8BE5\u7B14\u8BB0\u6807\u9898\u8F83\u591A\uFF0C\u53EA\u5217\u5230\u524D\u51E0\u7EA7\u3002\u8981\u770B\u66F4\u6DF1\u7684\u5C42\u7EA7\uFF0C\u52A0 --outline-depth 3\uFF08\u6216 4\uFF09\u3002"
           );
         }
-        if (opts.verbose)
-          console.error(`[${note}]`);
+        if (opts.verbose) console.error(`[${note}]`);
         console.log(head.join("\n") + "\n\n" + renderOutline(entries));
         return;
       }
@@ -3006,15 +2974,12 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
     case "blockCheck": {
       const { index, note } = loadIndex(root, cachePath, opts);
       const rel = resolveRel(index, positional[0] ?? "");
-      if (!index.files[rel])
-        throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${rel}`);
+      if (!index.files[rel]) throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${rel}`);
       const graph = await loadFull(root);
       const parsed = graph.getParsedFile(rel);
-      if (!parsed)
-        throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${rel}`);
+      if (!parsed) throw new Error(`\u672A\u627E\u5230\u6587\u4EF6: ${rel}`);
       const audit = auditReferences(parsed, graph, {});
-      if (opts.verbose)
-        console.error(`[${note}]`);
+      if (opts.verbose) console.error(`[${note}]`);
       console.log(JSON.stringify({ file: rel, ...audit }, null, 2));
       return;
     }

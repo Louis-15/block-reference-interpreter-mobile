@@ -1,0 +1,22 @@
+src/**
+node_modules/**
+.vscode/**
+docs/**
+**/*.map
+tsconfig.json
+vitest.config.ts
+vitest.setup.ts
+esbuild.mjs
+**/*.test.ts
+**/fixtures/**
+.gitignore
+_ref_obsidian/**
+_ref_tine/**
+package-lock.json
+notebook-instructions.zip
+# 工作区配置只对本地开发有意义，不该进扩展包
+*.code-workspace
+# CI 配置与发布流程，不属于扩展运行时内容
+.github/**
+# 面向开发者的协作文档，随仓库分发，不进扩展包
+AGENTS.md

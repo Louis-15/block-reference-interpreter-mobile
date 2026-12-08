@@ -11,14 +11,30 @@
 ├── AGENTS.md                                开发文档（改代码前必读）
 ├── rikkahub-system-prompt.md                RikkaHub 通用系统提示词（不含具体笔记库）
 ├── 网文理论大师-system-prompt.md            网文理论助手系统提示词（含具体笔记库配置）
+├── bri-src/                                 TypeScript 源码（上游 v0.5.7 + 本地 CLI 层）
+│   ├── cli.ts                               CLI 入口（上游没有，本地私有）
+│   ├── index-store.ts                       索引读写（上游没有，本地私有）
+│   └── src/core/                            上游核心逻辑
 └── Skills/
     └── block-reference-interpreter-mobile/ 纯 skill 目录，只放运行时需要的东西
         ├── SKILL.md                        技能说明与命令参考
         ├── references/grammar.md           Tine / Logseq 块语法细则
-        └── scripts/bri.js                  CLI 实现（单文件 CommonJS）
+        └── scripts/bri.js                  CLI 产物（由 bri-src/ 构建，不要手改）
 ```
 
 `Skills/block-reference-interpreter-mobile/` 会被整体复制到 RikkaHub 的 `/skills/` 下加载，所以里面**不能放开发文档、测试脚本或临时文件**。
+
+## 构建
+
+```bash
+cd bri-src
+npm install --no-save --no-audit --no-fund esbuild
+./node_modules/.bin/esbuild cli.ts --bundle \
+  --outfile=../Skills/block-reference-interpreter-mobile/scripts/bri.js \
+  --format=cjs --platform=node --target=node18 --external:vscode
+```
+
+产物约 3011 行 / 99552 字节。**不要手改 `bri.js`**，改了下次构建就丢。
 
 ## 安装
 
@@ -43,7 +59,10 @@ $B blockRef --file "pages/某笔记.md" --start 30 --end 41 --root "<笔记库�
 
 ## 与上游的关系
 
-`bri.js` 由上游 v0.5.7 的 `bri-src/` 用 esbuild 构建，本地加了 journals 目录支持和 `assets` 排除。**源码 `bri-src/` 目前不在本仓库**，重新构建前请先看 `AGENTS.md` 第 0.0 节。
+`bri.js` 由本仓库 `bri-src/` 用 esbuild 构建。`bri-src/` 是上游 v0.5.7 的完整源码，
+加上两个本地私有文件 `cli.ts` 与 `index-store.ts`（上游只有 VS Code 插件入口，没有 CLI 层）。
+
+本地相对上游的改动记录在 `AGENTS.md` 的 §0.0.1。
 
 ## 版本
 
