@@ -167,6 +167,22 @@ npm install --no-save --no-audit --no-fund esbuild
 
 ## 三、环境限制（实测，不要假设）
 
+### 3.0 新工作区先跑 bootstrap.sh
+
+**RikkaHub 的每个工作区有独立 rootfs**（`workspaces/<uuid>/linux/`），apt 装的东西不跨工作区共享。
+而 skill 文件在 `files/skills/` 下、是全局的，笔记库在共享存储里、也是全局的。
+
+所以**新建工作区后 skill 代码还在，但 Node 没了**，`bri.js` 跑不起来。跑一次：
+
+```bash
+bash /storage/emulated/0/Project/bootstrap.sh   # 或在仓库目录里 bash bootstrap.sh
+```
+
+它会装 `nodejs` / `curl` / `git`、验证版本、探测笔记库并跑一次 `stats`。幂等，重复跑无害。
+
+什么情况需要重跑：新建工作区、换 rootfs 镜像（`linux/` 会被整个删掉重建）。
+同一个工作区重启 App 不需要。
+
 本机 proot 沙箱里：
 
 | 工具 | 有吗 | 备注 |

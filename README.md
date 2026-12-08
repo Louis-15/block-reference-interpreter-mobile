@@ -9,6 +9,7 @@
 ```
 .
 ├── AGENTS.md                                开发文档（改代码前必读）
+├── bootstrap.sh                             工作区环境初始化脚本（新工作区跑一次）
 ├── rikkahub-system-prompt.md                RikkaHub 通用系统提示词（不含具体笔记库）
 ├── 网文理论大师-system-prompt.md            网文理论助手系统提示词（含具体笔记库配置）
 ├── bri-src/                                 TypeScript 源码（上游 v0.5.7 + 本地 CLI 层）
@@ -52,12 +53,49 @@ export PATH=/workspace/node20/bin:$PATH
 
 ## 安装
 
+### 第一步：把 skill 复制到 App 的全局技能目录
+
 ```bash
 cp -a Skills/block-reference-interpreter-mobile /skills/
 chmod +x /skills/block-reference-interpreter-mobile/scripts/bri.js
 ```
 
-需要工作区里有 Node.js 18+。
+`/skills/` 是 RikkaHub 的全局技能目录（`files/skills/`），**跨工作区共享**，装一次就够了。
+
+### 第二步：给工作区装运行环境
+
+```bash
+bash bootstrap.sh
+```
+
+**这一步不能省。** skill 文件是全局的，但 Node 不是——RikkaHub 的每个工作区有独立 rootfs
+（`workspaces/<uuid>/linux/`），`apt` 装的东西不跨工作区共享。新建工作区后 skill 代码还在、
+笔记库还在，但 Node 没了，`bri.js` 就跑不起来。
+
+`bootstrap.sh` 做的事：
+
+1. 检查并安装 `nodejs`（`bri.js` 必需）、`curl`、`git`
+2. 验证版本
+3. 检查 `/skills/block-reference-interpreter-mobile/scripts/bri.js` 是否就位
+4. 探测挂载进来的笔记库，跑一次 `bri stats` 验证
+
+脚本是**幂等**的，重复跑不会出问题。依赖已齐时会跳过安装直接验证。
+
+如果脚本不在手边，手动等价命令是：
+
+```bash
+apt-get update && apt-get install -y --no-install-recommends nodejs curl git
+node /skills/block-reference-interpreter-mobile/scripts/bri.js stats --root "<笔记库根目录>"
+```
+
+### 什么情况下需要重跑
+
+| 场景 | 需要重跑吗 |
+|---|---|
+| 新建工作区 | ✅ 需要（rootfs 是全新的） |
+| 换 rootfs 镜像 / 重装系统 | ✅ 需要（`linux/` 会被整个删掉重建） |
+| 同一个工作区重启 App | ❌ 不需要 |
+| 更新 skill 文件 | ❌ 不需要（只重做第一步） |
 
 ## 用法
 
