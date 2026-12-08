@@ -24,17 +24,31 @@
 
 `Skills/block-reference-interpreter-mobile/` 会被整体复制到 RikkaHub 的 `/skills/` 下加载，所以里面**不能放开发文档、测试脚本或临时文件**。
 
-## 构建
+## 构建与测试
 
 ```bash
 cd bri-src
-npm install --no-save --no-audit --no-fund esbuild
+npm install --no-save --no-audit --no-fund
+npm test           # 548 个单元测试
+npm run typecheck
 ./node_modules/.bin/esbuild cli.ts --bundle \
   --outfile=../Skills/block-reference-interpreter-mobile/scripts/bri.js \
   --format=cjs --platform=node --target=node18 --external:vscode
 ```
 
-产物约 3011 行 / 99552 字节。**不要手改 `bri.js`**，改了下次构建就丢。
+产物 3011 行 / 99552 字节，连续构建三次 md5 一致。**不要手改 `bri.js`**，改了下次构建就丢。
+
+⚠️ `npm test` 需要 **Node 20+**（`vitest` 依赖 `node:util` 的 `styleText`，Node 18 没有）。
+如果系统 Node 是 18，装一份便携版：
+
+```bash
+curl -sSL -o /tmp/node20.tar.xz https://nodejs.org/dist/v20.20.2/node-v20.20.2-linux-arm64.tar.xz
+tar xf /tmp/node20.tar.xz -C /tmp
+mv /tmp/node-v20.20.2-linux-arm64 /workspace/node20
+export PATH=/workspace/node20/bin:$PATH
+```
+
+`bri.js` 本身只要求 Node 18+，Node 20 只是跑测试用的。
 
 ## 安装
 

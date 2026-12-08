@@ -60,15 +60,14 @@ npm install --no-audit --no-fund          # 只需一次；esbuild 可单独装
 
 产物 **3011 行 / 99552 字节**，语法检查 `node --check` 必须通过。
 
-**注意 `npm install` 可能失败**：Node 18 下 `npm install` 全量安装会报
-`Exit handler never called!`（某个依赖的 tarball 校验失败）。绕过办法是只装构建需要的：
+**注意 `npm install` 在 Node 18 下会失败**：报 `Exit handler never called!`（某依赖 tarball 校验失败）。
+**用 Node 20 便携版安装**（见第三节 3.1），或者只装构建需要的：
 
 ```bash
 npm install --no-save --no-audit --no-fund esbuild
 ```
 
-`vitest` 在 Node 18 上跑不起来（rolldown 依赖 `node:util` 的 `styleText`，要 Node 20+），
-所以**单元测试在本机无法执行**，只能靠构建后对真实笔记库跑验收。
+**单元测试用 Node 20 跑**（548 个用例，2.3 秒），见第三节 3.1。Node 18 下 `vitest` 启动即失败。
 
 ### 0.0.1 本地对上游 v0.5.7 的全部改动
 
@@ -172,26 +171,71 @@ npm install --no-save --no-audit --no-fund esbuild
 
 | 工具 | 有吗 | 备注 |
 |---|---|---|
-| `node` | ✅ 18.19.1 | |
-| `esbuild` | ✅ 0.20.1（`/usr/bin/esbuild`） | 能打包，但见下文 |
-| `npm` / `npx` | ❌ | **装不了依赖，跑不了 `npm test`** |
-| `git` | ❌ | 提交要用户在电脑上做 |
-| `tsc` | ❌ | **做不了类型检查** |
-| `vitest` | ❌ | **跑不了单元测试** |
-| `python3` | ❌ | 别写 `.py` 脚本 |
+| `node`（系统） | ✅ 18.19.1 | `/usr/bin/node`，够跑 `bri.js` |
+| `node`（便携） | ✅ 20.20.2 | `/workspace/node20/bin/node`，跑测试必须用它 |
+| `esbuild` | ✅ `bri-src/node_modules/.bin/` | 由 `npm install` 提供 |
+| `npm` | ✅ 9.2.0（系统）/ 10.8.2（便携） | `apt-get install npm` 装的 |
+| `git` | ✅ 2.43.0 | 可提交，推送需凭据 |
+| `tsc` | ✅ `bri-src/node_modules/.bin/` | `npm run typecheck` |
+| `vitest` | ✅ `bri-src/node_modules/.bin/` | **必须用 Node 20**，见下 |
+| `python3` | ✅ 3.12.3 | |
 
-`apt-get install` 会因内存不足被 OOM kill（实测 signal 9）。**不要试图装工具。**
+### 3.1 Node 20 便携版：跑测试的唯一办法
 
-**esbuild 能打包**：`esbuild cli.ts --bundle --outfile=bri.js --format=cjs
---platform=node --target=node18 --external:vscode`。当前产物是 **3011 行 / 99552 字节**，由本仓库的 `bri-src/` 构建。
-**不要再手改 `bri.js`**，改源码后重新构建。
-这是改代码的**唯一正确路径**（见第零节）。
+系统 Node 是 18.19.1，而 `vitest` 的依赖 `rolldown` 用到了 `node:util` 的 `styleText`，
+这是 **Node 20 才有的 API**。Node 18 下 `vitest` 直接启动失败：
+
+```
+SyntaxError: The requested module 'node:util' does not provide an export named 'styleText'
+```
+
+便携版装在 `/workspace/node20/`（工作区根，**不在仓库内**），用法：
+
+```bash
+export PATH=/workspace/node20/bin:$PATH
+node -v          # v20.20.2
+
+cd /workspace/block-reference-interpreter-mobile/bri-src
+npm install --no-save --no-audit --no-fund   # 约 5 秒，装完有 155 个包
+npm test                                      # 548 passed / 15 skipped
+npm run typecheck                             # tsc --noEmit
+```
+
+如果 `/workspace/node20` 不存在了（工作区重建会丢），重新装：
+
+```bash
+cd /tmp
+curl -sSL -o node20.tar.xz https://nodejs.org/dist/v20.20.2/node-v20.20.2-linux-arm64.tar.xz
+tar xf node20.tar.xz
+mv node-v20.20.2-linux-arm64 /workspace/node20
+```
+
+（`tar` 会报一堆 `Cannot change mode ... No such file or directory`，是 proot 下 chmod 的已知噪音，
+不影响可用性，解压后 `node -v` 能跑就行。）
+
+**`node_modules` 不进仓库**（`.gitignore` 已排除），跑完测试可以 `rm -rf node_modules` 省空间。
+
+### 3.2 构建命令
+
+```bash
+cd bri-src && ./node_modules/.bin/esbuild cli.ts --bundle \
+  --outfile=../Skills/block-reference-interpreter-mobile/scripts/bri.js \
+  --format=cjs --platform=node --target=node18 --external:vscode
+```
+
+当前产物是 **3011 行 / 99552 字节**，md5 `47dc0f89f10e4604826382741a69a25f`。
+**连续构建三次 md5 一致**（Node 18 与 Node 20 下结果也一致）。
+
+**不要再手改 `bri.js`**，改源码后重新构建。这是改代码的**唯一正确路径**（见第零节）。
+
+**注意 `package-lock.json` 会被 `npm install` 改动**（`version` 字段与部分 `libc` 声明），
+那不是我们想提交的内容，`git checkout bri-src/package-lock.json` 还原即可。
 
 **HOME 是 `/root`**，索引缓存默认在 `/root/.cache/bri/index.json`（几百篇的库约几十 KB），可写。
 
 ---
 
-## 四、没有测试框架时怎么验证
+## 四、验证方法
 
 **唯一的自动化手段是「探针法」**：把 `bri.js` 的 `main()` 剥掉，`require` 进来直接调纯函数。
 
@@ -555,6 +599,18 @@ pages/x.md 第 1–5 行（共 5 行）
 
 ## 九、验收清单（照抄执行）
 
+**先跑单元测试**（必须用 Node 20，见第三节 3.1）：
+
+```bash
+export PATH=/workspace/node20/bin:$PATH
+cd /workspace/block-reference-interpreter-mobile/bri-src
+npm install --no-save --no-audit --no-fund
+npm test          # 期望 548 passed / 15 skipped
+npm run typecheck # 期望 exit 0
+```
+
+**再跑真实笔记库验收**：
+
 ```bash
 R="$VAULT"   # export VAULT=<你的笔记库根目录>
 B="node /skills/block-reference-interpreter-mobile/scripts/bri.js"
@@ -726,9 +782,9 @@ CLI 侧的 `--ttl` 单位与 `--level` 语义也一并处理了。剩下这些�
    新建的笔记在进索引前会报「未找到文件」。
    **建议折中**：只在 `!index.files[rel]` 时回落一次 `loadIndex(..., { fresh: true })`，
    不要无条件刷新（每次多 250–300 ms，等于把耗时翻倍）。**当前未实现。**
-2. **无自动化测试**。手机环境没有 npm / vitest，所有验证靠第四节的探针法 + 第九节清单。
-   按行读的引用换算、outline 折叠边界这些高风险点，**只有手工验证**。
-   如果以后能在电脑上跑 vitest，优先补这两块的回归用例。
+2. **测试覆盖不均衡**。`src/core/` 与 CLI 层有 548 个用例（Node 20 下跑，见第三节 3.1），
+   但 `src/vscode/` 的渲染逻辑没有覆盖，只测了核心逻辑。
+   按行读的引用换算、outline 折叠边界这些高风险点，单元测试 + 第九节清单双保险。
 3. **`resolveRel` 的 `endsWith` 误命中**（第八节）。传 `下院篇.md` 可能匹配到
    `pages/3级 下院篇.md`。当前靠「传 `pages/` 开头的完整路径」规避，未改代码。
 
