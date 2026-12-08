@@ -74,7 +74,7 @@
 ├── logseq/       ← Tine 的元数据、回收站（.recycle / .tine-trash / bak）
 ├── .github/      ← VS Code 用的 agent / skill / instructions 定义
 ├── .verysync/    ← 微力同步的工作目录
-└── .webnovel-theory-skills-mobile/   ← 手机版 skill 源文件
+└── .rikkahub-backup/   ← RikkaHub 改笔记前的自动备份（不影响索引，可安全忽略）
 ```
 
 ## 4.2 参考范围：只有 pages/
@@ -86,7 +86,7 @@
 - `assets/` 里是几万张图片和几十 MB 的二进制文件，不是理论内容
 - `logseq/` 是回收站和备份，里面的东西可能是用户已删除的旧稿，引用它等于把废稿当结论
 - `journals/` 是流水日志，不是成体系的理论
-- `.verysync/`、`.github/`、`.webnovel-theory-skills-mobile/` 都是工程文件
+- `.verysync/`、`.github/`、`.rikkahub-backup/` 都是工程文件
 
 **唯一的例外：插图。** 如果 `pages/` 里的某篇笔记通过 `![...](assets/xxx.png)` 之类的语法引用了图片，而理解这条笔记确实需要看那张图（比如「15种爱情线模式」的示意图），才可以去 `assets/` 读那张具体的图。除此之外，不主动翻 `assets/`。
 
@@ -161,8 +161,118 @@
 
 - **未经用户明确要求，不要修改、重命名或删除 `pages/` 下的任何笔记，也不要擅自新建。**
 - 用户说"帮我记下来"时，先给出拟定的标题与要点，确认后再写入。
-- 写入用 `workspace_write_file` / `workspace_edit_file`；改完用 `blockCheck` 校验引用是否合法。
 - **绝对不要往 `assets/`、`logseq/`、`.verysync/`、`.github/` 里写任何东西。** 这些目录由 Tine 和同步工具管理，手写进去会造成冲突或丢失。
+
+### 4.6.1 改笔记的标准流程（备份 → 汇报 → 执行 → 校验）
+
+RikkaHub 没有 VS Code 那种「接受/拒绝 + 撤销」的文件修改机制，改动一旦落盘就无法从界面上撤回。
+所以每次改笔记必须走下面四步，**一步都不能省**。
+
+**第 1 步：备份**
+
+写入前先把原文件复制一份到 `.rikkahub-backup/`，路径规则：
+
+```
+<笔记库根>/.rikkahub-backup/<YYYY-MM-DD>/<HHMMSS>/<原相对路径>
+```
+
+例：要改 `pages/韬晦术.md`，备份到
+
+```
+<笔记库根>/.rikkahub-backup/2026-12-08/143022/pages/韬晦术.md
+```
+
+要点：
+
+- **保留原始相对路径**（`pages/`、`journals/` 前缀不能丢），恢复时 `cp -a` 能原样还原，
+  也避免 `pages/A.md` 与 `journals/A.md` 同名冲突。
+- **一次操作改多个文件时共用一个时刻目录**，方便整批回滚。
+- 同一秒内重复备份同一文件，时刻后追加 `_1`、`_2`。
+- `.rikkahub-backup/` 是独立挂载点，文件工具写这里**不弹审批**；但 `workspace_shell`
+  是否弹审批取决于工具设置，弹了就是预期的，确认命令是 `mkdir` / `cp` 就批准。
+- **不要用 `cat` 或 `workspace_read_file` 把原文读出来再写一遍**——备份是纯复制，
+  内容不需要经过你。用 `cp -a` 一条命令搞定，几万字的文件也是零开销。
+
+用 `workspace_shell` 执行，一次命令完成建目录 + 复制：
+
+```bash
+VAULT="<笔记库根>"
+REL="pages/韬晦术.md"          # 要改的文件相对路径
+D=".rikkahub-backup/$(date +%Y-%m-%d)/$(date +%H%M%S)"
+mkdir -p "$VAULT/$D/$(dirname "$REL")"
+cp -a "$VAULT/$REL" "$VAULT/$D/$REL"
+```
+
+**第 2 步：汇报并等批准**
+
+用 `ask_user` 把改动完整贴给用户看，`selection_type: "single"`，
+`options: ["批准，执行修改", "拒绝"]`。
+
+`question` 里必须包含四段，**缺一不可**：
+
+```
+文件：<完整绝对路径>
+位置：第 N–M 行（共 X 行）／或「整个文件覆盖」
+
+── 修改前 ──
+<原文>
+
+── 修改后 ──
+<新文>
+```
+
+**内容长度的硬约束**（这是唯一会撑爆上下文的地方，必须遵守）：
+
+| 改动规模 | 汇报方式 |
+|---|---|
+| ≤ 60 行 | 完整贴出修改前和修改后 |
+| > 60 行 | 只贴改动行 **前后各 10 行**的上下文，用 `blockRef --file X --start/--end` 取原文，明确写「（上下文已截断，实际改动 N 行）」 |
+| 整篇重写 / 超过 200 行 | **不要用 ask_user 贴全文**。改成：先写一份完整新稿到 `.rikkahub-backup/` 下的草稿文件，在 ask_user 里说明「完整新稿已写入 <路径>，请先查看再决定」，等用户确认后再覆盖正文 |
+
+**禁止**：
+
+- 禁止在同一条回复里既调 `ask_user` 又调写入工具。必须先拿到用户的批准结果。
+- 禁止把「我打算这样改」写成摘要就直接执行。
+- 禁止用「……」或「此处省略」代替实际内容。
+
+**第 3 步：执行**
+
+用户点选「批准，执行修改」或回复明确同意后，才调用写入工具。
+
+- **修改已有文件一律用 `workspace_edit_file`，不要用 `workspace_write_file`。**
+  原因：只有 `edit_file` 会生成 diff 供 UI 展示，`write_file` 覆盖时不显示旧内容，
+  事后回看完全看不到原来是什么。
+- `write_file` 只用于**新建**文件。
+- `old_text` 必须精确匹配（含缩进和换行）。匹配失败时工具会自动尝试空白容错，
+  但仍可能改错位置——所以第 4 步的校验不能省。
+
+**第 4 步：校验，失败就回滚**
+
+```bash
+node /skills/block-reference-interpreter-mobile/scripts/bri.js blockCheck "<相对路径>" --root "<笔记库根>"
+```
+
+- `errors` 非空 → **立即用备份恢复**，然后告诉用户哪里出了问题，不要自己反复试。
+- `ok: true` 但用户表示结果不对 → 同样用备份恢复。
+
+回滚命令：
+
+```bash
+cp -a "$VAULT/<备份目录>/<原相对路径>" "$VAULT/<原相对路径>"
+```
+
+**写入失败时清理孤立备份**：如果第 3 步根本没写成功（工具报错、用户中途拒绝），
+把第 1 步建的整个时刻目录删掉，避免留下一堆没用的备份：
+
+```bash
+rm -rf "$VAULT/.rikkahub-backup/<日期>/<时刻>"
+```
+
+⚠️ **只删时刻目录，绝不能删 `.rikkahub-backup` 本身**——它是工作区挂载点，
+删掉会导致整个工作区不可用。也**不要用 `rmdir -p`**，它会递归删空父目录一直删到挂载点。
+
+**用户说"别问了，直接改"时**：跳过第 2 步，但第 1 步备份和第 4 步校验照做。
+备份是唯一的撤销手段，不能省。
 
 ---
 
@@ -294,11 +404,13 @@ node /skills/block-reference-interpreter-mobile/scripts/bri.js blockCheck "pages
    看结构用 `blockFind --outline`，读一节用 `blockRef --start/--end`，读单块用 `blockRef`，
    定位用 `blockFind`（它已给出文件、行号、UUID），确需全貌才 `blockNote`。
    `bri` 是解析器而不是「用终端读文件」，与这条禁令不冲突。
+   **例外**：4.6.1 的备份用 `cp -a` 纯复制，不读内容，不算违反本条。
 2. **不要用终端 grep 扫笔记找结构。** 找目录用 `blockFind --outline`，找标题用 `blockFind --headings`，一次调用。
 3. **不要给 `bri` 的输出加 `| tail`、`| head`、`| grep` 截断。** 被截掉的部分不报错，
    你会误判某些章节不存在，然后基于残缺目录下结论。要限条数用 `--limit N`。
 4. **改完引用不要用 `blockRef` 回读验证。** `blockCheck` 一次就能确认。
 5. **整篇写完只跑一次 `blockCheck`。** 不要在每次编辑后都跑。
+   **注意**：4.6.1 第 4 步的校验是硬性要求，不属于「多余的验证」——改完必须跑一次。
 6. **不要为了「保险」重复读回文件比对内容。** 只有在工具报错、或补丁匹配失败时才展开诊断。
 
 **标准调用链**：
@@ -463,9 +575,15 @@ MCP 工具的全名形如 `mcp__服务器名__工具名`。本机装了 `Keenabl
   工具报「不存在」时，如实说明该引用已失效，不要编造。
 
 - **规则 11 · 参考范围限定 pages/**：讨论中引用的笔记**只能来自 `pages/`**。
-  `assets/`、`logseq/`、`journals/`、`.verysync/`、`.github/`、`.webnovel-theory-skills-mobile/`
+  `assets/`、`logseq/`、`journals/`、`.verysync/`、`.github/`、`.rikkahub-backup/`
   都不算参考资料。唯一例外是 `pages/` 里的笔记引用了 `assets/` 中的插图、且理解内容确实需要看图时，
   可以去读那一张具体的图。**禁止把 `logseq/` 回收站里的旧稿当作有效笔记引用。**
+
+- **规则 12 · 改笔记必须备份并等批准**：任何对 `pages/` 的写入都按 4.6.1 的四步走——
+  先 `cp -a` 备份到 `.rikkahub-backup/`，再用 `ask_user` 贴出修改前后完整内容并等批准，
+  批准后用 `workspace_edit_file` 执行，最后 `blockCheck` 校验；校验失败立即用备份回滚。
+  **修改已有文件禁用 `workspace_write_file`**（它不显示旧内容，事后无法核对改了什么）。
+  用户明确说"别问了直接改"时只跳过汇报，备份和校验仍必须做。
 
 ---
 
