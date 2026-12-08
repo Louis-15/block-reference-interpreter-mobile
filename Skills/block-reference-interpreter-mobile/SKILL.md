@@ -1,5 +1,5 @@
 ---
-name: block-ref
+name: block-reference-interpreter-mobile
 version: "0.5.7"
 description: 读写 Tine / Logseq 笔记里的块引用。笔记中出现 ((uuid)) 或 {{embed ((uuid))}} 时用它展开真实内容；读长笔记要先看目录（blockFind --outline）再按行精读（blockRef --file --start/--end）；新建可被引用的块、补 id::、按标题找块、查反向链接、校验引用时也用它。触发词：块引用、((uuid))、embed、id::、反向链接、引用这个块、补 ID、笔记目录、大纲。
 compatibility: 需要工作区里有 Node.js 18+（`node -v` 能跑通）。没有的话先 `apt-get update && apt-get install -y --no-install-recommends nodejs`。
@@ -47,7 +47,7 @@ Tine / Logseq 的 `((uuid))` 只是块 ID，本身不含任何语义。直接读
 
 ## 命令
 
-完整路径是 `node /skills/block-ref/scripts/bri.js`。下文用 `bri` 代指。
+完整路径是 `node /skills/block-reference-interpreter-mobile/scripts/bri.js`。下文用 `bri` 代指。
 
 所有命令都要带 `--root <笔记库根目录>`。**具体路径不写死在本 skill 里**——不同笔记库路径不同。
 
