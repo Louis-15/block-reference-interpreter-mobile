@@ -2291,9 +2291,11 @@ function renderOutline(entries, options = {}) {
 // index-store.ts
 var fs = __toESM(require("node:fs"));
 var path = __toESM(require("node:path"));
-var INDEX_VERSION = 1;
+var INDEX_VERSION = 2;
+var NOTE_DIR_NAMES = ["pages", "journals"];
 var SKIP_DIRS = /* @__PURE__ */ new Set([
   "logseq",
+  "assets",
   "dist",
   "node_modules",
   ".git",
@@ -2304,17 +2306,7 @@ var SKIP_DIRS = /* @__PURE__ */ new Set([
 ]);
 function walkMarkdown(root) {
   const out = [];
-  let scanAbs = root;
-  let scanRel = "";
-  try {
-    const pagesDir = path.join(root, "pages");
-    if (fs.statSync(pagesDir).isDirectory()) {
-      scanAbs = pagesDir;
-      scanRel = "pages";
-    }
-  } catch {
-  }
-  const visit = (abs, rel) => {
+  function visit(abs, rel) {
     let items;
     try {
       items = fs.readdirSync(abs, { withFileTypes: true });
@@ -2333,8 +2325,26 @@ function walkMarkdown(root) {
         out.push({ abs: a, rel: r });
       }
     }
-  };
-  visit(scanAbs, scanRel);
+  }
+  let rootItems;
+  try {
+    rootItems = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  const noteDirs = [];
+  for (const e of rootItems) {
+    if (!e.isDirectory() || e.name.startsWith("."))
+      continue;
+    if (NOTE_DIR_NAMES.includes(e.name.toLowerCase()))
+      noteDirs.push(e.name);
+  }
+  if (noteDirs.length > 0) {
+    for (const name of noteDirs)
+      visit(path.join(root, name), name);
+    return out;
+  }
+  visit(root, "");
   return out;
 }
 function emptyIndex(root) {
@@ -2588,9 +2598,11 @@ function resolveRel(index, input) {
   }
   if (index.files[p])
     return p;
-  const withPages = `pages/${p}`;
-  if (index.files[withPages])
-    return withPages;
+  for (const dir of NOTE_DIR_NAMES) {
+    const candidate = `${dir}/${p}`;
+    if (index.files[candidate])
+      return candidate;
+  }
   const hit = Object.keys(index.files).find((f) => f === p || f.endsWith(`/${p}`));
   return hit ?? p;
 }
@@ -2739,7 +2751,7 @@ async function main() {
       if (uuids.length === 0) {
         if (str(opts.file)) {
           throw new Error(
-            '\u6309\u884C\u8BFB\u9700\u8981 --start\uFF1A\u4F8B\u5982 blockRef --file "pages/\u50B2\u5A07.md" --start 2624 --end 2630'
+            '\u6309\u884C\u8BFB\u9700\u8981 --start\uFF1A\u4F8B\u5982 blockRef --file "pages/\u67D0\u7B14\u8BB0.md" --start 100 --end 120'
           );
         }
         throw new Error("\u9700\u8981\u81F3\u5C11\u4E00\u4E2A UUID\uFF0C\u6216\u7528 --file + --start \u6309\u884C\u8BFB");
@@ -2930,7 +2942,7 @@ ${missing.map((u) => `- ${u}`).join("\n")}`
       const fileOpt = str(opts.file);
       if (opts.outline) {
         if (!fileOpt) {
-          throw new Error('\u76EE\u5F55\u6A21\u5F0F\u9700\u8981 --file\uFF1A\u4F8B\u5982 --file "pages/\u50B2\u5A07.md" --outline');
+          throw new Error('\u76EE\u5F55\u6A21\u5F0F\u9700\u8981 --file\uFF1A\u4F8B\u5982 --file "pages/\u67D0\u7B14\u8BB0.md" --outline');
         }
         const outlineRel = resolveRel(index, fileOpt);
         if (!index.files[outlineRel])
